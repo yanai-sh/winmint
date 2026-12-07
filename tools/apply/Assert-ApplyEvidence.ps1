@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   Assert ImageServicing Apply workdir evidence (S5 Host Apply). Pure — no Apply, no Hyper-V, no install.
@@ -218,8 +218,10 @@ if (Test-Path -LiteralPath $bootWim) {
         New-Item -ItemType Directory -Force -Path $bootMount | Out-Null
         $primaryError = $null
         try {
-            & dism.exe /English /Mount-Image /ImageFile:$bootWim /Index:$Index /MountDir:$bootMount /ReadOnly
-            if ($LASTEXITCODE -ne 0) { throw "Mount boot.wim:$Index for apply assert failed: $LASTEXITCODE" }
+            $mountOutput = & dism.exe /English /Mount-Image /ImageFile:$bootWim /Index:$Index /MountDir:$bootMount /ReadOnly 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Mount boot.wim:$Index for apply assert failed: $LASTEXITCODE ($(($mountOutput | Out-String).Trim()))"
+            }
             return ,(Get-WinPeApplyDefect -MountDir $bootMount -WorkDirectory $WorkDirectory)
         }
         catch {

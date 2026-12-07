@@ -324,6 +324,13 @@ try {
     $r = Invoke-ApplyAssert $pinsMissing
     if ($r.Code -eq 0) { throw 'missing pinned appx digest must fail' }
     if ($r.Err -notmatch 'keep-flag digest missing') { throw "pin digest message: $($r.Err)" }
+
+    # Regression: DISM stdout inside -InspectIndex must not leak into Get-WinPeApplyIndexDefect as fake defects.
+    $assertText = Get-Content -LiteralPath $assert -Raw -Encoding utf8
+    if ($assertText -match '(?m)^[ \t]*&\s*dism\.exe\b[^\r\n]*/Mount-Image[^\r\n]*$' -and
+        $assertText -notmatch '(?m)[ \t]*(\$[A-Za-z_]\w*\s*=\s*|Out-Null).*dism\.exe\b[^\r\n]*/Mount-Image|dism\.exe\b[^\r\n]*/Mount-Image[^\r\n]*\|\s*Out-Null') {
+        throw 'Assert-ApplyEvidence.ps1 must capture or discard dism.exe /Mount-Image stdout inside -InspectIndex'
+    }
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
