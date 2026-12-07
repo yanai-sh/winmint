@@ -85,6 +85,9 @@ $receiptBody = $receiptFn.Body.Extent.Text
 if ($receiptBody -match 'Get-WinPeApplyDefect|Invoke-WinMintDism') {
     throw 'receipt function must not call Get-WinPeApplyDefect or Invoke-WinMintDism'
 }
+if ($receiptBody -match '@\(\s*Get-WinMintUsbRequiredMediaPath') {
+    throw 'receipt must assign Get-WinMintUsbRequiredMediaPath directly; @() wraps the returned string[] into one key'
+}
 
 $kernelAt = $publishText.IndexOf("if (`$MyInvocation.InvocationName -ne '.')", [StringComparison]::Ordinal)
 if ($kernelAt -lt 0) { throw 'kernel entry missing' }
@@ -95,15 +98,31 @@ if ($kernel -match '@\(\s*Get-WinPeApplyDefect') {
     throw 'kernel must assign Get-WinPeApplyDefect directly; @() wraps the returned string[] and -join prints System.String[]'
 }
 $staticText = Get-Content -LiteralPath (Join-Path $repo 'tools\usb\Test-UsbMediaArtifact.ps1') -Raw
+$patcherText = Get-Content -LiteralPath (Join-Path $repo 'servicing\Patch-BootWimApply.ps1') -Raw
+$gateText = Get-Content -LiteralPath (Join-Path $repo 'tools\apply\Assert-ApplyEvidence.ps1') -Raw
 foreach ($caller in @(
         @{ Name = 'publish kernel'; Text = $kernel },
-        @{ Name = 'USB static verifier'; Text = $staticText })) {
-    if ($caller.Text -notmatch 'Get-WinPeWimIndex\b') {
-        throw "$($caller.Name) must call Get-WinPeWimIndex"
+        @{ Name = 'USB static verifier'; Text = $staticText },
+        @{ Name = 'boot.wim patcher'; Text = $patcherText },
+        @{ Name = 'apply evidence gate'; Text = $gateText })) {
+    if ($caller.Text -notmatch 'Get-WinPeBootWimIndex\b') {
+        throw "$($caller.Name) must call Get-WinPeBootWimIndex"
     }
-    if ($caller.Text -notmatch 'boot\.wim has no indexes') {
-        throw "$($caller.Name) must throw when the parser returns no indexes"
+    if ($caller.Text -notmatch 'Get-WinPeApplyIndexDefect\b') {
+        throw "$($caller.Name) must call Get-WinPeApplyIndexDefect"
     }
+    if ($caller.Text -match '\[regex\]::Matches\(\$.*,\s*''\(\?m\)\^Index') {
+        throw "$($caller.Name) must not keep a private Index regex"
+    }
+}
+if ($receiptBody -notmatch 'Get-WinMintUsbRequiredMediaPath\b') {
+    throw 'receipt function must take the required media inventory from WinPeApplyContract'
+}
+if ($staticText -notmatch 'Get-WinPeApplyInspectRelativePath\b') {
+    throw 'USB static verifier must take the apply inspect inventory from WinPeApplyContract'
+}
+if ($staticText -notmatch 'Get-WinMintUsbBoundReceipt\b') {
+    throw 'USB static verifier must keep the shared receipt preflight'
 }
 
 function Assert-WimIndex {
@@ -142,6 +161,8 @@ The operation completed successfully.
 '@
 $dismIndexes = Get-WinPeWimIndex -Text $dism
 Assert-WimIndex -Actual $dismIndexes -Expected ([int[]](1, 3)) -Label 'DISM'
+$dismRequired = Get-WinPeBootWimIndex -Text $dism
+Assert-WimIndex -Actual $dismRequired -Expected ([int[]](1, 3)) -Label 'DISM required'
 
 # libwim-15.dll prints "Index:                  %d" (18 spaces). The exe header is
 # "Image Count:    %d" and "Boot Index:     %d". Those header fields are not images.
@@ -159,6 +180,8 @@ $wimlib = @(
 ) -join "`n"
 $wimlibIndexes = Get-WinPeWimIndex -Text $wimlib
 Assert-WimIndex -Actual $wimlibIndexes -Expected ([int[]](1, 3)) -Label 'wimlib'
+$wimlibRequired = Get-WinPeBootWimIndex -Text $wimlib
+Assert-WimIndex -Actual $wimlibRequired -Expected ([int[]](1, 3)) -Label 'wimlib required'
 
 $noIndex = @(
     'WIM Information:'
@@ -168,6 +191,45 @@ $noIndex = @(
 ) -join "`n"
 $emptyIndexes = Get-WinPeWimIndex -Text $noIndex
 Assert-WimIndex -Actual $emptyIndexes -Expected ([int[]]@()) -Label 'no index lines'
+Assert-Throws { Get-WinPeBootWimIndex -Text $noIndex } 'boot\.wim has no indexes'
+
+$requiredMedia = Get-WinMintUsbRequiredMediaPath
+if ($requiredMedia -isnot [string[]] -or $requiredMedia.Count -ne 6) {
+    throw "required media count $($requiredMedia.Count), expected string[6]"
+}
+foreach ($path in @(
+        'efi/boot/bootaa64.efi',
+        'efi/microsoft/boot/bootmgfw.efi',
+        'efi/microsoft/boot/boot.stl',
+        'sources/boot.wim',
+        'sources/install.wim',
+        'sources/.winmint-boot-apply')) {
+    if ($requiredMedia -cnotcontains $path) {
+        throw "required media inventory missing $path"
+    }
+}
+
+$inspectPaths = Get-WinPeApplyInspectRelativePath
+if ($inspectPaths -isnot [string[]] -or $inspectPaths.Count -ne 5) {
+    throw "apply inspect count $($inspectPaths.Count), expected string[5]"
+}
+foreach ($path in @(
+        'Windows/System32/LaunchApply.cmd',
+        'Windows/System32/winpeshl.ini',
+        'Windows/System32/WinMintApply.exe',
+        'Windows/System32/winpe.jpg',
+        'Windows/System32/wpeinit.xml')) {
+    if ($inspectPaths -cnotcontains $path) {
+        throw "apply inspect inventory missing $path"
+    }
+}
+$contractText = Get-Content -LiteralPath (Join-Path $repo 'servicing\WinPeApplyContract.ps1') -Raw
+foreach ($leaf in @('LaunchApply.cmd', 'winpeshl.ini', 'WinMintApply.exe', 'winpe.jpg', 'wpeinit.xml')) {
+    if ($contractText -notmatch [regex]::Escape("Windows\System32\$leaf") -and
+        $contractText -notmatch [regex]::Escape("Windows/System32/$leaf")) {
+        throw "Get-WinPeApplyDefect must still read $leaf under Windows\System32"
+    }
+}
 
 $mount = Join-Path ([IO.Path]::GetTempPath()) ('winmint-apply-defect-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $mount | Out-Null
@@ -179,6 +241,72 @@ try {
 }
 finally {
     Remove-Item -LiteralPath $mount -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Multi-index fixtures: no DISM mount, no physical disk. A later index carries the defect.
+$clean = Get-WinPeApplyIndexDefect -Index ([int[]](1, 3)) -InspectIndex { }
+if ($clean.Count -ne 0) { throw 'clean indexes must return an empty findings collection' }
+
+$seen = [Collections.Generic.List[int]]::new()
+$later = Get-WinPeApplyIndexDefect -Index ([int[]](1, 3)) -InspectIndex {
+    param([int] $Index)
+    $seen.Add($Index)
+    if ($Index -eq 3) {
+        return , ([string[]]@('LaunchApply.cmd missing inside boot.wim'))
+    }
+    return , ([string[]]@())
+}
+if ($seen.Count -ne 2 -or $seen[0] -ne 1 -or $seen[1] -ne 3) {
+    throw "later-index walk visited $($seen -join ','), expected 1,3"
+}
+if ($later.Count -ne 1 -or [int]$later[0].Index -ne 3) {
+    throw 'later-index finding must report index 3'
+}
+if ($later[0].Defect -notcontains 'LaunchApply.cmd missing inside boot.wim') {
+    throw "later-index finding defects: $($later[0].Defect -join '; ')"
+}
+
+$earlySeen = [Collections.Generic.List[int]]::new()
+$early = Get-WinPeApplyIndexDefect -Index ([int[]](1, 3)) -InspectIndex {
+    param([int] $Index)
+    $earlySeen.Add($Index)
+    return , ([string[]]@("defect at $Index"))
+}
+if ($earlySeen.Count -ne 1 -or $earlySeen[0] -ne 1) {
+    throw "stop-on-first visited $($earlySeen -join ','), expected only 1"
+}
+if ($early.Count -ne 1 -or [int]$early[0].Index -ne 1) {
+    throw 'stop-on-first finding must report index 1'
+}
+
+$viewRoot = Join-Path ([IO.Path]::GetTempPath()) ('winmint-index-views-' + [guid]::NewGuid().ToString('N'))
+try {
+    $cleaned = Get-WinPeApplyIndexDefect -Index ([int[]](1, 3)) -InspectIndex {
+        param([int] $Index)
+        $dir = Join-Path $viewRoot ([string] $Index)
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        try {
+            if ($Index -eq 3) {
+                return , ([string[]]@('LaunchApply.cmd missing inside boot.wim'))
+            }
+            return , ([string[]]@())
+        }
+        finally {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($cleaned.Count -ne 1 -or [int]$cleaned[0].Index -ne 3) {
+        throw 'cleanup fixture must still report index 3'
+    }
+    if (Test-Path -LiteralPath $viewRoot) {
+        $left = @(Get-ChildItem -LiteralPath $viewRoot -Force -ErrorAction SilentlyContinue)
+        if ($left.Count -gt 0) {
+            throw 'temporary index views were not cleaned up'
+        }
+    }
+}
+finally {
+    Remove-Item -LiteralPath $viewRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Output 'Test-PublishUsbMedia ok'

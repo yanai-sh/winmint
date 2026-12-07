@@ -103,16 +103,9 @@ try {
     if ($gateB -notmatch 'AcceptanceKind GateB' -or $gateB -match 'AcceptanceKind Primary') {
         throw 'Gate B is not explicitly distinct from Primary'
     }
-    if ($wizard -notmatch 'AcceptanceKind Primary' -or
-        $wizard -notmatch 'Confirm-Yes ''packages\.evidence\.json green AND FU HKLM baseline present\?''' -or
-        $wizard -notmatch 'primary-evidence' -or
-        $wizard -notmatch 'Normalize-WinMintArtifactPath' -or
-        $wizard -notmatch 'winmint\.packages\.evidence/v1' -or
-        $wizard -notmatch 'preWipeOnly' -or
-        $wizard -notmatch 'Gate B acceptance manifest is missing' -or
-        $wizard -notmatch 'Primary evidence must be copied from outside the Gate B workdir' -or
-        $wizard -notmatch 'Primary evidence lacks a complete live provisioning run') {
-        throw 'Primary manifest is not behind the confirmed checklist'
+    if ($wizard -notmatch "Invoke-Gate -JustArgs @\('primary-gate-assert'" -or
+        $wizard -match 'AcceptanceKind Primary|Write-WinMintAcceptanceManifest') {
+        throw 'The Gate B wizard must use host assertions and must not record Primary'
     }
 
     if ($smoke -notmatch '\$runId = \[guid\]::NewGuid\(\)\.ToString' -or

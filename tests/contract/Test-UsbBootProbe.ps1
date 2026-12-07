@@ -8,34 +8,34 @@ function Read-RepoText([string] $RelativePath) {
 }
 
 $launch = Read-RepoText 'payload/winpe/LaunchApply.cmd'
-$probeCheck = $launch.IndexOf('if exist "%INSTALL%:\winmint-boot-probe.txt"', [StringComparison]::Ordinal)
-$diskDiscovery = $launch.IndexOf('call :winmint_find_install', [StringComparison]::Ordinal)
-$probeLabel = $launch.IndexOf(':winmint_boot_probe', $probeCheck + 1, [StringComparison]::Ordinal)
-if ($probeCheck -lt 0 -or $diskDiscovery -le $probeCheck -or $probeLabel -lt 0) {
-    throw 'WinPE boot probe must branch before target-disk discovery'
-}
-$armCheck = $launch.IndexOf('if not exist "%INSTALL%:\winmint-install.txt"', [StringComparison]::Ordinal)
+$initAt = $launch.IndexOf('call :winmint_init_pe', [StringComparison]::Ordinal)
+$resolveAt = $launch.IndexOf('--install-boot resolve', [StringComparison]::Ordinal)
+$probeLabel = $launch.IndexOf('goto :winmint_boot_probe', [StringComparison]::Ordinal)
 $diskpartAt = $launch.IndexOf('diskpart /s', [StringComparison]::Ordinal)
-if ($armCheck -lt 0 -or $armCheck -ge $diskDiscovery -or $armCheck -ge $diskpartAt) {
-    throw 'WinPE must read winmint-install.txt before it resolves the boot disk'
-}
 $unarmedAt = $launch.IndexOf('install file is not present', [StringComparison]::Ordinal)
-$initPeAt = $launch.IndexOf('call :winmint_init_pe', [StringComparison]::Ordinal)
-$seenLoopAt = $launch.IndexOf('for /L %%i in (1,1,10) do if not defined SEEN call :winmint_see_payload', [StringComparison]::Ordinal)
-if ($unarmedAt -lt 0 -or $initPeAt -le $unarmedAt -or $seenLoopAt -le $initPeAt) {
-    throw 'unarmed shutdown must run before call :winmint_init_pe, and that call must run before the payload search'
+if ($initAt -lt 0 -or $resolveAt -le $initAt -or $unarmedAt -le $resolveAt -or
+    $probeLabel -le $resolveAt -or $diskpartAt -le $probeLabel -or $diskpartAt -le $unarmedAt) {
+    throw 'WinPE boot probe and unarmed shutdown must follow source binding and precede target discovery'
 }
-$confirmAt = $launch.IndexOf('for /L %%i in (1,1,10) do if not defined PAYLOADDISK if not defined WINMINT_BOOT_TAG call :winmint_find_install', [StringComparison]::Ordinal)
 $reinstallDel = $launch.IndexOf('del /f /q "%INSTALL%:\winmint-reinstall.txt"', [StringComparison]::Ordinal)
-$bootMiss = $launch.IndexOf('install.wim not found on the boot disk', [StringComparison]::Ordinal)
 $bootexAt = $launch.IndexOf('/offline /bootex', [StringComparison]::Ordinal)
-if ($confirmAt -lt 0 -or $reinstallDel -lt 0 -or $bootMiss -lt 0 -or $bootexAt -lt 0 -or $confirmAt -ge $bootMiss -or $bootexAt -ge $reinstallDel) {
+if ($reinstallDel -lt 0 -or $bootexAt -lt 0 -or $bootexAt -ge $reinstallDel) {
     throw 'WinPE must confirm the payload letter and write boot files before it consumes winmint-reinstall.txt'
 }
 if ($launch.Substring($probeLabel) -notmatch 'WINMINT USB BOOT PROBE PASSED' `
     -or $launch.Substring($probeLabel) -notmatch 'winmint\.usb-boot-probe/v1' `
     -or $launch.Substring($probeLabel) -notmatch 'UEFISecureBootEnabled') {
     throw 'WinPE boot probe must emit machine and screen evidence'
+}
+if ($launch -match 'call :winmint_see_payload') {
+    throw 'LaunchApply must decide payload markers through InstallBoot, not winmint_see_payload'
+}
+$probe = [regex]::Match($launch, '(?ms)^:winmint_boot_probe\r?\n(.*?)^:winmint_finished\b').Groups[1].Value
+if ($probe -notmatch '--read-probe-challenge' -or $probe -match '\bfindstr(?:\.exe)?\b') {
+    throw 'WinPE probe must validate its challenge without findstr, which is absent from the Source ISO WinPE'
+}
+if ($probe -notmatch '(?m)^> "%TEMP%\\winmint-status\.txt" echo %WINMINT_PROBE_STATUS%') {
+    throw 'The hidden launcher must publish the probe banner to the WinPE splash for read-only PiKVM media'
 }
 
 $image = Read-RepoText 'tools/usb/New-UsbMediaTestImage.ps1'
@@ -167,126 +167,26 @@ foreach ($source in @($static, $image)) {
     }
 }
 
-$early = $launch.IndexOf('if not exist "%SEEN%:\winmint-install.txt"')
-$init = $launch.IndexOf('call :winmint_init_pe')
-$long = $launch.IndexOf('for /L %%i in (1,1,10) do if not defined SEEN call :winmint_see_payload')
-if ($early -lt 0 -or $init -le $early -or $long -le $init) {
-    throw 'a missing install file must shut down before wpeinit, and wpeinit before the long payload search'
-}
 if ($launch -match '(?m)^call wpeinit\s*$') { throw 'LaunchApply must not call bare wpeinit' }
 $wpeXml = Join-Path $repo 'payload/winpe/wpeinit.xml'
 if ((Get-Content -LiteralPath $wpeXml -Raw -Encoding utf8) -notmatch '<EnableNetwork>\s*false\s*</EnableNetwork>') {
     throw 'wpeinit.xml must set EnableNetwork false'
 }
 
-$launchLines = @($launch -split '\r?\n')
-$gateStart = [array]::IndexOf($launchLines, 'for /L %%i in (1,1,10) do if not defined SEEN call :winmint_see_payload')
-$gateStop = [array]::IndexOf($launchLines, 'set WORK=%TEMP%\winmint')
-$seeStart = [array]::IndexOf($launchLines, ':winmint_see_payload')
-$seeStop = [array]::IndexOf($launchLines, ':winmint_find_install')
-if ($gateStart -lt 0 -or $gateStop -le $gateStart -or $seeStart -lt 0 -or $seeStop -le $seeStart) {
-    throw 'LaunchApply install-file gate layout changed — update this test'
+$installBoot = Join-Path $repo 'src/WinMint.WinPeApply/InstallBoot.cs'
+if (-not (Test-Path -LiteralPath $installBoot)) {
+    throw 'InstallBoot.cs must own the install-file gate outcomes'
 }
-$gate = foreach ($line in $launchLines[$gateStart..$gateStop]) {
-        if ($line -eq 'for /L %%i in (1,1,10) do if not defined PAYLOADDISK if not defined WINMINT_BOOT_TAG call :winmint_find_install') {
-        'set PAYLOADDISK=9'
+$bootSource = Get-Content -LiteralPath $installBoot -Raw -Encoding utf8
+foreach ($required in @(
+        'FromMarkers',
+        'BindToBootDisk',
+        'ShutdownUnarmed',
+        'ContinueToTarget',
+        'FailBootDiskNotRecorded')) {
+    if ($bootSource -notmatch [regex]::Escape($required)) {
+        throw "InstallBoot.cs is missing $required"
     }
-    elseif ($line -eq 'set WORK=%TEMP%\winmint') {
-        'echo ARMED'
-        'exit /b 0'
-    }
-    elseif ($line -match 'wpeutil') { 'echo SHUTDOWN' }
-    else { $line }
-}
-$harness = @('@echo off', 'setlocal EnableExtensions') + @($gate) + @(
-    ':winmint_boot_probe',
-    'echo PROBE',
-    'exit /b 0',
-    ':winmint_finished',
-    'echo FINISHED',
-    'exit /b 0'
-) + @($launchLines[$seeStart..($seeStop - 1)])
-foreach ($line in $harness) {
-    if ($line.Trim() -match '^(rem\b|::)') { continue }
-    foreach ($danger in @('diskpart', 'clean', 'Apply-Image', 'bcdboot', 'wpeutil', 'wpeinit', 'format')) {
-        if ($line -match $danger) { throw "refusing to run the install-file gate: '$danger' leaked into the harness" }
-    }
-}
-$cmdPath = Join-Path $env:TEMP ('winmint-arm-gate-' + [guid]::NewGuid().ToString('N') + '.cmd')
-$usb = Join-Path $env:TEMP ('winmint-arm-usb-' + [guid]::NewGuid().ToString('N'))
-Set-Content -LiteralPath $cmdPath -Value ($harness -join "`r`n") -Encoding ascii
-foreach ($letter in @('C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'Y', 'Z')) {
-    if ((Test-Path -LiteralPath "${letter}:\usb-media.json") -and (Test-Path -LiteralPath "${letter}:\sources\install.wim")) {
-        throw "arm gate harness needs no real payload volume; ${letter}: already has usb-media.json and sources\install.wim"
-    }
-}
-New-Item -ItemType Directory -Force -Path (Join-Path $usb 'sources') | Out-Null
-$earlier = Join-Path $env:TEMP ('winmint-arm-earlier-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path (Join-Path $earlier 'sources') | Out-Null
-& subst Y: /D 2>&1 | Out-Null
-& subst Z: /D 2>&1 | Out-Null
-& subst Y: $earlier
-if ($LASTEXITCODE -ne 0) { throw 'cannot map Y: for the install-file gate' }
-& subst Z: $usb
-if ($LASTEXITCODE -ne 0) { throw 'cannot map Z: for the arm gate' }
-[IO.File]::WriteAllText('Z:\usb-media.json', '{}')
-[IO.File]::WriteAllText('Z:\sources\install.wim', 'wim')
-function Assert-InstallGate {
-    param([string] $Name, [string] $Token, [scriptblock] $Arrange)
-    Get-ChildItem -LiteralPath 'Z:\' -Force | Where-Object { $_.Name -like 'winmint-*' } | Remove-Item -Force
-    & $Arrange
-    $got = @(& cmd /c "`"$cmdPath`"" 2>&1 | ForEach-Object { "$_" })
-    if ($got -cnotcontains $Token) {
-        throw "$Name expected $Token`n$($got -join "`n")"
-    }
-    foreach ($other in @('PROBE', 'SHUTDOWN', 'ARMED', 'FINISHED') | Where-Object { $_ -cne $Token }) {
-        if ($got -ccontains $other) { throw "$Name also printed $other`n$($got -join "`n")" }
-    }
-}
-try {
-    [IO.File]::WriteAllText('Y:\usb-media.json', '{}')
-    [IO.File]::WriteAllText('Y:\sources\install.wim', 'wim')
-    [IO.File]::WriteAllText('Y:\winmint-install.txt', 'install')
-    Assert-InstallGate 'a later probe file still wins' 'PROBE' {
-        [IO.File]::WriteAllText('Z:\winmint-boot-probe.txt', 'probe')
-    }
-    & subst Y: /D 2>&1 | Out-Null
-    Assert-InstallGate 'probe file shuts the probe branch' 'PROBE' {
-        [IO.File]::WriteAllText('Z:\winmint-boot-probe.txt', 'probe')
-        [IO.File]::WriteAllText('Z:\winmint-install.txt', 'install')
-    }
-    Assert-InstallGate 'missing install file shuts down' 'SHUTDOWN' { }
-    if ((@(& cmd /c "`"$cmdPath`"" 2>&1 | ForEach-Object { "$_" }) -join "`n") -notmatch 'install file is not present') {
-        throw 'a stick without the install file must say the install file is not present'
-    }
-    Assert-InstallGate 'reinstall without the install file shuts down' 'SHUTDOWN' {
-        [IO.File]::WriteAllText('Z:\winmint-reinstall.txt', 'again')
-    }
-    if (-not (Test-Path -LiteralPath 'Z:\winmint-reinstall.txt')) {
-        throw 'reinstall request must stay until the install file is present'
-    }
-    Assert-InstallGate 'install file reaches install' 'ARMED' { [IO.File]::WriteAllText('Z:\winmint-install.txt', 'install') }
-    Assert-InstallGate 'empty install file reaches install' 'ARMED' { [IO.File]::WriteAllText('Z:\winmint-install.txt', '') }
-    Assert-InstallGate 'reinstall with the install file reaches install' 'ARMED' {
-        [IO.File]::WriteAllText('Z:\winmint-install.txt', 'install')
-        [IO.File]::WriteAllText('Z:\winmint-reinstall.txt', 'again')
-    }
-    if (-not (Test-Path -LiteralPath 'Z:\winmint-reinstall.txt')) {
-        throw 'reinstall request must stay until boot files are written'
-    }
-    Assert-InstallGate 'reinstall after a finished apply reaches install' 'ARMED' {
-        [IO.File]::WriteAllText('Z:\winmint-install.txt', 'install')
-        [IO.File]::WriteAllText('Z:\winmint-applied.txt', 'done')
-        [IO.File]::WriteAllText('Z:\winmint-reinstall.txt', 'again')
-    }
-    Assert-InstallGate 'applied marker finishes' 'FINISHED' { [IO.File]::WriteAllText('Z:\winmint-applied.txt', 'done') }
-}
-finally {
-    & subst Y: /D 2>&1 | Out-Null
-    & subst Z: /D 2>&1 | Out-Null
-    Remove-Item -LiteralPath $earlier -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $usb -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $cmdPath -Force -ErrorAction SilentlyContinue
 }
 
 Write-Output 'Test-UsbBootProbe ok'

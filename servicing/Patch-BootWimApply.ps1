@@ -308,8 +308,7 @@ if (Test-Path -LiteralPath $bootMount) {
 New-Item -ItemType Directory -Force -Path $bootMount | Out-Null
 
 $info = Invoke-WinMintDism -ArgumentList @('/English', '/Get-WimInfo', "/WimFile:$bootWim") -Stage 'Get-WimInfo' -PassThruText
-$indexes = @([regex]::Matches($info, '(?m)^Index : (\d+)\s*$') | ForEach-Object { [int]$_.Groups[1].Value })
-if ($indexes.Count -eq 0) { throw 'boot.wim has no indexes' }
+$indexes = Get-WinPeBootWimIndex -Text $info
 
 $helperSrc = Get-WinPeApplyHelperPath -WorkDirectory $workDirectory
 if (-not (Test-Path -LiteralPath $helperSrc -PathType Leaf)) {
@@ -323,12 +322,15 @@ if (Test-Path -LiteralPath $bootMarker) {
         $markerText = (Get-Content -LiteralPath $bootMarker -Raw -Encoding utf8).Trim()
         $allIndexesPatched = $markerText -eq $expectedMarker
         if ($allIndexesPatched) {
-            foreach ($index in $indexes) {
-                if (-not (Test-LaunchApplyPatched -Wim $bootWim -Mount $bootMount -Index $index)) {
-                    $allIndexesPatched = $false
-                    break
+            # Mount failure inside Test-LaunchApplyPatched still returns false → re-patch.
+            $skipFindings = Get-WinPeApplyIndexDefect -Index $indexes -InspectIndex {
+                param([int] $Index)
+                if (Test-LaunchApplyPatched -Wim $bootWim -Mount $bootMount -Index $Index) {
+                    return , ([string[]]@())
                 }
+                return , ([string[]]@('LaunchApply not verified'))
             }
+            $allIndexesPatched = $skipFindings.Count -eq 0
         }
         if ($allIndexesPatched) {
             Copy-WinMintBootWimEfiStage -Wim $bootWim -Mount $bootMount -Index $indexes[-1] -StageDir $bootEfiStage -WorkDirectory $WorkDirectory

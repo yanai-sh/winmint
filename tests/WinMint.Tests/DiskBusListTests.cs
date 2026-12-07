@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 using WinMint.WinPeApply;
 
 namespace WinMint.Tests;
@@ -23,6 +25,28 @@ public class DiskBusListTests
         Assert.True(DiskBusList.IsComplete([(0, "USB"), (1, "NVMe")]));
         Assert.False(DiskBusList.IsComplete([(0, "NVMe"), (2, "USB")]));
         Assert.False(DiskBusList.IsComplete([(1, "NVMe")]));
+    }
+
+    [Theory]
+    [InlineData(40, 40, 40, true)]
+    [InlineData(40, 40, 32, false)]
+    [InlineData(40, 40, 65, false)]
+    [InlineData(8, 40, 40, false)]
+    [InlineData(40, 39, 40, false)]
+    [InlineData(40, 64, 40, false)]
+    public void Bus_type_requires_a_complete_device_descriptor(uint version, uint size, uint returned, bool expected)
+    {
+        Span<byte> output = stackalloc byte[64];
+        output.Clear();
+        BinaryPrimitives.WriteUInt32LittleEndian(output, version);
+        BinaryPrimitives.WriteUInt32LittleEndian(output[4..], size);
+        BinaryPrimitives.WriteUInt32LittleEndian(output[28..], 7);
+
+        Assert.Equal(expected, DiskBusList.TryReadBus(output, returned, out var bus));
+        if (expected)
+        {
+            Assert.Equal("USB", DiskBusList.Name(bus));
+        }
     }
 
     [Fact]

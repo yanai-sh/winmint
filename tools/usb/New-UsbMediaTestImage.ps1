@@ -44,9 +44,9 @@ foreach ($path in @($image, $raw) | Where-Object { -not [string]::IsNullOrWhiteS
     [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
 }
 
-$receipt = Read-WinMintUsbReceipt -WorkDirectory $work
-$mediaDir = Join-Path $work 'media'
-Assert-WinMintUsbReceiptSource -MediaDir $mediaDir -Receipt $receipt
+$bound = Get-WinMintUsbBoundReceipt -WorkDirectory $work
+$receipt = $bound.Receipt
+$mediaDir = $bound.MediaDir
 $probeChallenge = [guid]::NewGuid().ToString('N')
 
 $oneMb = 1MB

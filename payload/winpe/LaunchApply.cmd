@@ -8,76 +8,58 @@ if not defined WINMINT_QE (
   start "WinMint" /wait /d "%~dp0" "%ComSpec%" /c "%~f0" %*
   exit /b %ERRORLEVEL%
 )
-goto :winmint_start
+call :winmint_start
+set "WINMINT_EXIT=%ERRORLEVEL%"
+call :winmint_release_boot
+if errorlevel 1 exit /b 1
+exit /b %WINMINT_EXIT%
 
 :winmint_init_pe
 echo WinMint: initializing Windows PE...
 rem A missing unattend must not fall back to bare wpeinit. That wait is the blue screen.
 if not exist "%~dp0wpeinit.xml" (
   echo WinMint: wpeinit.xml is missing. Network stays off.
-  goto :eof
+  exit /b 1
 )
 wpeinit -unattend:"%~dp0wpeinit.xml"
-goto :eof
+exit /b %ERRORLEVEL%
 
 :winmint_start
-rem The payload is often mounted already. A bare wpeinit turns the network on and
-rem waits on Wi-Fi DHCP, so the blue desktop never reaches shutdown.
-set INSTALL=
-set BOOTDISK=
-set PAYLOADDISK=
-set WINMINT_BOOT_TAG=
-set REINSTALL=
-set SEEN=
-call :winmint_see_payload nowait
-if defined SEEN if not exist "%SEEN%:\winmint-boot-probe.txt" if not exist "%SEEN%:\winmint-reinstall.txt" if not exist "%SEEN%:\winmint-applied.txt" if not exist "%SEEN%:\winmint-install.txt" (
-  echo WinMint: install file is not present.
-  echo WinMint: the internal disk was not changed.
-  wpeutil shutdown
-  exit /b 0
-)
-set SEEN=
+rem Resolve the source and its payload before acting on any marker (ADR-020).
+set "INSTALL="
+set "BOOTDISK="
+set "PAYLOADDISK="
+set "REINSTALL="
+set "WORK=%TEMP%\winmint"
+if not exist "%WORK%" mkdir "%WORK%"
+set "BOOTDEC=%WORK%\boot-decision.txt"
 call :winmint_init_pe
+if errorlevel 1 exit /b 1
 set "PATH=%SystemRoot%\System32;%PATH%"
-rem Microsoft: wpeutil UpdateBootInfo records the volume WinPE booted from.
-rem PEBootRamdiskSourceDrive is that letter. detail volume turns it into a disk
-rem number. That number is the stick, including when diskpart's Type line is
-rem SCSI, SATA, NVMe, or RAID. A Type USB line is only an extra skip for a
-rem second stick that diskpart does label USB.
-wpeutil UpdateBootInfo
-for /L %%i in (1,1,10) do if not defined SEEN call :winmint_see_payload
-if not defined SEEN (
-  echo WinMint: install.wim not found on any drive
-  exit /b 1
-)
-set INSTALL=%SEEN%
-rem Markers stay on this letter. diskpart starts only after the install file is present.
-if exist "%INSTALL%:\winmint-boot-probe.txt" goto :winmint_boot_probe
-rem A second boot of this USB must not erase the disk. A finished install turns the PC off.
-rem The applied marker must not hide a request to put the previous EFI files back.
-if not exist "%INSTALL%:\winmint-reinstall.txt" if exist "%INSTALL%:\winmint-applied.txt" if not exist "%INSTALL%:\winmint-restore-esp.txt" goto :winmint_finished
-if not exist "%INSTALL%:\winmint-install.txt" (
+"%~dp0WinMintApply.exe" --install-boot resolve "%BOOTDEC%"
+set "BOOT_OUTCOME=%ERRORLEVEL%"
+if "%BOOT_OUTCOME%"=="15" echo WinMint: exactly one install payload is required on the boot disk.
+if "%BOOT_OUTCOME%"=="14" echo WinMint: boot disk was not recorded. The internal disk was not changed.
+if "%BOOT_OUTCOME%"=="13" echo WinMint: install.wim not found on any drive.
+if "%BOOT_OUTCOME%"=="12" (
   echo WinMint: install file is not present.
   echo WinMint: the internal disk was not changed.
+  call :winmint_release_boot
+  if errorlevel 1 exit /b 1
   wpeutil shutdown
   exit /b 0
 )
-for /L %%i in (1,1,10) do if not defined PAYLOADDISK if not defined WINMINT_BOOT_TAG call :winmint_find_install
-if defined WINMINT_BOOT_TAG (
-  echo WinMint: boot disk was not recorded. The internal disk was not changed.
-  exit /b 1
-)
-if not defined PAYLOADDISK (
-  echo WinMint: install.wim not found on the boot disk
-  exit /b 1
-)
-if exist "%INSTALL%:\winmint-reinstall.txt" (
-  set REINSTALL=1
+if not "%BOOT_OUTCOME%"=="0" if not "%BOOT_OUTCOME%"=="10" if not "%BOOT_OUTCOME%"=="11" exit /b 1
+call :winmint_read_bootdec
+if not defined INSTALL exit /b 1
+if "%BOOT_OUTCOME%"=="10" goto :winmint_boot_probe
+if "%BOOT_OUTCOME%"=="11" goto :winmint_finished
+if not defined BOOTDISK exit /b 1
+if not "%BOOTDISK%"=="%PAYLOADDISK%" exit /b 1
+if defined REINSTALL (
   echo WinMint: reinstall requested. The Windows partition will be replaced.
 )
 echo WinMint: boot disk %BOOTDISK%, install.wim on %INSTALL%:
-set WORK=%TEMP%\winmint
-if not exist "%WORK%" mkdir "%WORK%"
 set LIST=%WORK%\disks.txt
 set OVERRIDE=
 if exist "%INSTALL%:\winmint-target-disk.txt" (
@@ -172,6 +154,8 @@ if errorlevel 1 exit /b 1
 call :winmint_require_target %EFILETTER%
 if errorlevel 1 exit /b 1
 if exist "%INSTALL%:\winmint-restore-esp.txt" (
+  call :winmint_verify_boot
+  if errorlevel 1 exit /b 1
   call :winmint_restore_esp
   if errorlevel 1 exit /b 1
   del /f /q "%INSTALL%:\winmint-restore-esp.txt"
@@ -198,6 +182,8 @@ if errorlevel 1 (
   echo WinMint: EFI backup failed. The internal disk was not changed.
   exit /b 1
 )
+call :winmint_verify_boot
+if errorlevel 1 exit /b 1
 if defined RESUME goto :winmint_resume
 > "%TEMP%\winmint-status.txt" echo Formatting the Windows partition.
 > "%TEMP%\winmint-format-started.txt" echo formatted
@@ -330,10 +316,14 @@ if errorlevel 1 (
   goto :winmint_unplug
 )
 echo WinMint: apply complete. Rebooting into installed Windows...
+call :winmint_release_boot
+if errorlevel 1 exit /b 1
 wpeutil reboot
 exit /b 0
 
 :winmint_unplug
+call :winmint_release_boot
+if errorlevel 1 exit /b 1
 > "%TEMP%\winmint-status.txt" echo Unplug the USB, then turn the laptop on.
 echo WinMint: Unplug the USB, then turn the laptop on.
 timeout /t 30 /nobreak >nul
@@ -342,19 +332,22 @@ exit /b 0
 
 :winmint_boot_probe
 set WINMINT_PROBE_CHALLENGE=
-for %%f in ("%INSTALL%:\winmint-boot-probe.txt") do if not "%%~zf"=="32" goto :winmint_boot_probe_invalid
-findstr /r /x "[0-9a-f][0-9a-f]*" "%INSTALL%:\winmint-boot-probe.txt" >nul
-if errorlevel 1 goto :winmint_boot_probe_invalid
-set /p WINMINT_PROBE_CHALLENGE=<"%INSTALL%:\winmint-boot-probe.txt"
+"%~dp0WinMintApply.exe" --read-probe-challenge "%INSTALL%:\winmint-boot-probe.txt" "%TEMP%\winmint-probe-challenge.txt"
+if not "%ERRORLEVEL%"=="0" goto :winmint_boot_probe_invalid
+set /p WINMINT_PROBE_CHALLENGE=<"%TEMP%\winmint-probe-challenge.txt"
 if not defined WINMINT_PROBE_CHALLENGE goto :winmint_boot_probe_invalid
 set WINMINT_SECURE_BOOT=
-for /f "tokens=3" %%s in ('reg query HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State /v UEFISecureBootEnabled 2^>nul ^| findstr /i UEFISecureBootEnabled') do set WINMINT_SECURE_BOOT=%%s
+for /f "tokens=1,2,3" %%a in ('reg query HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State /v UEFISecureBootEnabled 2^>nul') do if /i "%%a"=="UEFISecureBootEnabled" if /i "%%b"=="REG_DWORD" set "WINMINT_SECURE_BOOT=%%c"
 if /i not "%WINMINT_SECURE_BOOT%"=="0x1" goto :winmint_boot_probe_insecure
 > "%INSTALL%:\winmint-boot-probe.json" echo {"schemaVersion":"winmint.usb-boot-probe/v1","result":"passed","secureBoot":true,"challenge":"%WINMINT_PROBE_CHALLENGE%"}
 echo.
-echo WINMINT USB BOOT PROBE PASSED %WINMINT_PROBE_CHALLENGE%
+set "WINMINT_PROBE_STATUS=WINMINT USB BOOT PROBE PASSED %WINMINT_PROBE_CHALLENGE%"
+> "%TEMP%\winmint-status.txt" echo %WINMINT_PROBE_STATUS%
+echo %WINMINT_PROBE_STATUS%
 echo Secure Boot loaded WinPE and WinPE found the NTFS payload. No target disk was inspected or changed.
 timeout /t 30 /nobreak >nul
+call :winmint_release_boot
+if errorlevel 1 exit /b 1
 wpeutil shutdown
 exit /b 0
 
@@ -363,12 +356,16 @@ exit /b 0
 echo.
 echo WINMINT USB BOOT PROBE FAILED: SECURE BOOT IS NOT ENABLED
 timeout /t 30 /nobreak >nul
+call :winmint_release_boot
+if errorlevel 1 exit /b 1
 wpeutil shutdown
 exit /b 1
 
 :winmint_boot_probe_invalid
-echo WINMINT USB BOOT PROBE FAILED: CHALLENGE IS MISSING
+echo WINMINT USB BOOT PROBE FAILED: CHALLENGE INVALID OR UNREADABLE
 timeout /t 30 /nobreak >nul
+call :winmint_release_boot
+if errorlevel 1 exit /b 1
 wpeutil shutdown
 exit /b 1
 
@@ -660,61 +657,26 @@ if /i "%~1"=="y" set "S=%S:y=Y%"
 if /i "%~1"=="z" set "S=%S:z=Z%"
 goto :eof
 
-rem Payload letter only. No diskpart. The boot-disk check is winmint_find_install, after the install file.
-:winmint_see_payload
-for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
-  if not defined SEEN if exist %%d:\usb-media.json if exist %%d:\sources\install.wim set "SEEN=%%d"
-  if exist %%d:\usb-media.json if exist %%d:\sources\install.wim if exist %%d:\winmint-boot-probe.txt set "SEEN=%%d"
-)
-rem nowait: the unarmed check looks once. A missing letter must not sit on timeout before wpeinit.
-if not defined SEEN if not "%~1"=="nowait" (
-  mountvol /e >nul 2>&1
-  timeout /t 1 /nobreak >nul 2>&1
+:winmint_read_bootdec
+if not exist "%BOOTDEC%" goto :eof
+for /f "usebackq tokens=1,* delims==" %%a in ("%BOOTDEC%") do (
+  if /i "%%a"=="install" set "INSTALL=%%b"
+  if /i "%%a"=="bootdisk" set "BOOTDISK=%%b"
+  if /i "%%a"=="payloaddisk" set "PAYLOADDISK=%%b"
+  if /i "%%a"=="reinstall" if "%%b"=="1" set REINSTALL=1
 )
 goto :eof
 
-rem Called from the install retry. A missing boot letter is a refusal, not a guess.
-:winmint_find_install
-if defined WINMINT_BOOT_TAG goto :eof
-if not defined BOOTDISK call :winmint_boot_disk
-if defined WINMINT_BOOT_TAG goto :eof
-if not defined BOOTDISK (
-  mountvol /e >nul 2>&1
-  timeout /t 1 /nobreak >nul 2>&1
-  goto :eof
-)
-if not defined INSTALL goto :eof
-call :winmint_accept_install %INSTALL%
-if not defined PAYLOADDISK (
-  mountvol /e >nul 2>&1
-  timeout /t 1 /nobreak >nul 2>&1
-)
-goto :eof
+:winmint_verify_boot
+"%~dp0WinMintApply.exe" --install-boot verify "%BOOTDEC%"
+if not errorlevel 1 exit /b 0
+echo WinMint: boot source, payload, or install permission changed.
+exit /b 1
 
-:winmint_boot_disk
-if defined BOOTDISK goto :eof
-if defined WINMINT_BOOT_TAG goto :eof
-set BOOTLETTER=
-for /f "tokens=1,2*" %%a in ('reg query HKLM\System\CurrentControlSet\Control /v PEBootRamdiskSourceDrive 2^>nul') do if /i "%%a"=="PEBootRamdiskSourceDrive" set "BOOTLETTER=%%c"
-if not defined BOOTLETTER (
-  set WINMINT_BOOT_TAG=1
-  goto :eof
-)
-set "BOOTLETTER=%BOOTLETTER:~0,1%"
-call :winmint_volume_disk %BOOTLETTER%
-if defined VOLDISK set "BOOTDISK=%VOLDISK%"
-goto :eof
-
-rem The payload must sit on the recorded boot disk. A missing boot disk is refused.
-:winmint_accept_install
-set "CANDIDATE=%~1"
-if not defined BOOTDISK goto :eof
-call :winmint_volume_disk %CANDIDATE%
-if not defined VOLDISK goto :eof
-if /i not "%VOLDISK%"=="%BOOTDISK%" goto :eof
-set "INSTALL=%CANDIDATE%"
-set "PAYLOADDISK=%VOLDISK%"
-goto :eof
+:winmint_release_boot
+if not defined BOOTDEC exit /b 0
+"%~dp0WinMintApply.exe" --install-boot cleanup "%BOOTDEC%"
+exit /b %ERRORLEVEL%
 
 :winmint_volume_disk
 set VOLDISK=

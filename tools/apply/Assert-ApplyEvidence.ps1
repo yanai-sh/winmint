@@ -33,7 +33,7 @@ param(
     [ValidateSet('Test', 'Release')]
     [string] $RequireLane = '',
 
-    # FU-durable offline posture (ADR-009). Defaults on when -RequireLane Release.
+    # FU-durable offline posture (ADR-005). Defaults on when -RequireLane Release.
     [switch] $ExpectFuPosture
 )
 
@@ -206,24 +206,21 @@ if (Test-Path -LiteralPath $bootWim) {
 
     # Marker alone is not enough — verify LaunchApply.cmd inside every boot.wim index.
     $info = & dism.exe /English /Get-WimInfo /WimFile:$bootWim 2>&1 | Out-String
-    $indexes = @([regex]::Matches($info, '(?m)^Index : (\d+)\s*$') | ForEach-Object { [int]$_.Groups[1].Value })
-    if ($indexes.Count -eq 0) { throw 'boot.wim has no indexes' }
+    $indexes = Get-WinPeBootWimIndex -Text $info
 
     $bootMount = Join-Path $WorkDirectory '_apply-boot-assert'
     if (Test-Path -LiteralPath $bootMount) {
         & dism.exe /English /Unmount-Image /MountDir:$bootMount /Discard 2>$null | Out-Null
         Remove-Item -LiteralPath $bootMount -Recurse -Force -ErrorAction SilentlyContinue
     }
-    foreach ($index in $indexes) {
+    $findings = Get-WinPeApplyIndexDefect -Index $indexes -InspectIndex {
+        param([int] $Index)
         New-Item -ItemType Directory -Force -Path $bootMount | Out-Null
         $primaryError = $null
         try {
-            & dism.exe /English /Mount-Image /ImageFile:$bootWim /Index:$index /MountDir:$bootMount /ReadOnly
-            if ($LASTEXITCODE -ne 0) { throw "Mount boot.wim:$index for apply assert failed: $LASTEXITCODE" }
-            $defects = Get-WinPeApplyDefect -MountDir $bootMount -WorkDirectory $WorkDirectory
-            if ($defects.Count -gt 0) {
-                throw "boot.wim index $index is not apply media: $($defects -join '; ')"
-            }
+            & dism.exe /English /Mount-Image /ImageFile:$bootWim /Index:$Index /MountDir:$bootMount /ReadOnly
+            if ($LASTEXITCODE -ne 0) { throw "Mount boot.wim:$Index for apply assert failed: $LASTEXITCODE" }
+            return ,(Get-WinPeApplyDefect -MountDir $bootMount -WorkDirectory $WorkDirectory)
         }
         catch {
             $primaryError = $_
@@ -234,11 +231,15 @@ if (Test-Path -LiteralPath $bootWim) {
             $unmountExit = $LASTEXITCODE
             Remove-Item -LiteralPath $bootMount -Recurse -Force -ErrorAction SilentlyContinue
             if ($unmountExit -ne 0) {
-                $message = "Unmount boot.wim:$index after apply assert failed: $unmountExit"
+                $message = "Unmount boot.wim:$Index after apply assert failed: $unmountExit"
                 if ($null -eq $primaryError) { throw $message }
                 Write-Warning "$message (preserving earlier error: $($primaryError.Exception.Message))"
             }
         }
+    }
+    if ($findings.Count -gt 0) {
+        $finding = $findings[0]
+        throw "boot.wim index $($finding.Index) is not apply media: $($finding.Defect -join '; ')"
     }
 }
 

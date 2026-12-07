@@ -16,7 +16,8 @@ $payloadPath = Join-Path $repo 'payload/winpe/LaunchApply.cmd'
 $body = Get-Content -LiteralPath $payloadPath -Raw -Encoding ascii
 
 $lines = $body -split "\r?\n"
-$start = [array]::IndexOf($lines, 'set WORK=%TEMP%\winmint')
+# Target-disk pick starts after InstallBoot bind. Do not pull the boot-decision calls into this harness.
+$start = [array]::IndexOf($lines, 'set LIST=%WORK%\disks.txt')
 $stop = [array]::IndexOf($lines, 'echo WinMint: erasing disk %TARGET%')
 $sub = [array]::IndexOf($lines, ':winmint_pick')
 if ($start -lt 0 -or $stop -le $start -or $sub -le $stop) { throw 'LaunchApply layout changed — update this test' }
@@ -26,10 +27,9 @@ $usb = Join-Path $env:TEMP ('winmint-fake-usb-' + [guid]::NewGuid().ToString('N'
 $cmdPath = Join-Path $env:TEMP ('winmint-diskguard-' + [guid]::NewGuid().ToString('N') + '.cmd')
 
 # Same decision logic, with the two diskpart reads pre-seeded. Nothing destructive is carried over.
-$harness = @('@echo off', 'setlocal EnableExtensions', 'set INSTALL=Z') +
+$harness = @('@echo off', 'setlocal EnableExtensions', 'set INSTALL=Z', "set WORK=$work") +
     ($lines[$start..$stop] | ForEach-Object {
-        if ($_ -eq 'set WORK=%TEMP%\winmint') { "set WORK=$work" }
-        elseif ($_ -match 'list disk') { 'rem pre-seeded' }
+        if ($_ -match 'list disk') { 'rem pre-seeded' }
         elseif ($_ -match 'diskpart /s') { 'rem pre-seeded' }
         elseif ($_ -match 'winmint_see_applied|winmint_finished') { 'rem install probe is not the disk-pick harness' }
         else { $_ } }) +
@@ -139,7 +139,6 @@ function Get-LabelBody {
 
 $parseCmd = Join-Path $env:TEMP ('winmint-volparse-' + [guid]::NewGuid().ToString('N') + '.cmd')
 $parseSample = Join-Path $env:TEMP ('winmint-voldetail-' + [guid]::NewGuid().ToString('N') + '.txt')
-$acceptCmd = Join-Path $env:TEMP ('winmint-accept-' + [guid]::NewGuid().ToString('N') + '.cmd')
 try {
     $parseHarness = @(
         '@echo off',
@@ -166,38 +165,9 @@ try {
         $failures += "detail volume two star lines`n    expected: VOLDISK empty`n    actual:   $parsed"
     }
 
-    $acceptHarness = @(
-        '@echo off',
-        'setlocal EnableExtensions',
-        'set BOOTDISK=',
-        'if not "%~1"=="-" set BOOTDISK=%~1',
-        'set FAKEVOL=%~2',
-        'set INSTALL=',
-        'set PAYLOADDISK=',
-        'call :winmint_accept_install Z',
-        'echo INSTALL=%INSTALL%',
-        'echo PAYLOADDISK=%PAYLOADDISK%',
-        'exit /b 0',
-        '',
-        ':winmint_volume_disk',
-        'set VOLDISK=%FAKEVOL%',
-        'goto :eof',
-        ''
-    ) + (Get-LabelBody $lines ':winmint_accept_install')
-    Set-Content -LiteralPath $acceptCmd -Value ($acceptHarness -join "`r`n") -Encoding ascii
-    function Assert-Accept {
-        param([string] $Name, [string] $Boot, [string] $VolumeDisk, [string] $Expect)
-        $actual = (& cmd /c "`"$acceptCmd`" $Boot $VolumeDisk") -join ' '
-        if ($actual -notmatch [regex]::Escape($Expect)) {
-            $script:failures += "$Name`n    expected: $Expect`n    actual:   $actual"
-        }
-    }
-    Assert-Accept 'payload on the boot disk' '1' '1' 'INSTALL=Z PAYLOADDISK=1'
-    Assert-Accept 'payload on another disk is ignored' '1' '2' 'INSTALL= PAYLOADDISK='
-    Assert-Accept 'missing boot disk refuses the payload' '-' '3' 'INSTALL= PAYLOADDISK='
 }
 finally {
-    Remove-Item $parseCmd, $parseSample, $acceptCmd -Force -ErrorAction SilentlyContinue
+    Remove-Item $parseCmd, $parseSample -Force -ErrorAction SilentlyContinue
 }
 
 # The guard only protects a wipe if the pre-wipe gate refuses media that lacks it. Patcher and gate

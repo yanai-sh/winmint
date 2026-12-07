@@ -32,13 +32,24 @@ internal static class WinPeApplyHost
     /// <summary>
     /// <c>--splash</c> is the host preview of the disk prompt. It does not start LaunchApply.
     /// <c>--bus-types</c> writes bus types for LaunchApply before it chooses a disk.
+    /// <c>--install-boot</c> owns shutdown/probe/armed/boot-bind before target discovery.
     /// </summary>
     internal static int Dispatch(string[] args, Func<int> runApply, Action showSplash)
     {
         // winpeshl cannot pass arguments. LaunchApply calls these modes itself before it formats.
+        if (args.Length >= 3 && string.Equals(args[0], "--install-boot", StringComparison.Ordinal))
+        {
+            return InstallBootHost.Run(args);
+        }
+
         if (args.Length == 3 && string.Equals(args[0], "--image-fits", StringComparison.Ordinal))
         {
             return ImageFit.Run(args[1], args[2]);
+        }
+
+        if (args.Length == 3 && string.Equals(args[0], "--read-probe-challenge", StringComparison.Ordinal))
+        {
+            return ReadProbeChallenge(args[1], args[2]);
         }
 
         if (args.Length == 2 && string.Equals(args[0], "--bus-types", StringComparison.Ordinal))
@@ -55,6 +66,36 @@ internal static class WinPeApplyHost
         }
 
         return runApply();
+    }
+
+    private static int ReadProbeChallenge(string markerPath, string outputPath)
+    {
+        const int challengeLength = 32;
+        Span<byte> bytes = stackalloc byte[challengeLength + 1];
+        try
+        {
+            using FileStream marker = File.OpenRead(markerPath);
+            if (marker.ReadAtLeast(bytes, bytes.Length, false) != challengeLength)
+            {
+                return 1;
+            }
+
+            ReadOnlySpan<byte> challenge = bytes[..challengeLength];
+            foreach (byte value in challenge)
+            {
+                if (value is not (>= (byte)'0' and <= (byte)'9' or >= (byte)'a' and <= (byte)'f'))
+                {
+                    return 1;
+                }
+            }
+
+            File.WriteAllBytes(outputPath, challenge);
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 1;
+        }
     }
 
     internal static int Run(string system32, bool holdFailureConsole)

@@ -82,9 +82,9 @@ function Assert-WinMintUsbIdentityUnchanged {
 
 if ($MyInvocation.InvocationName -ne '.') {
     Assert-WinMintUsbAdministrator
-    $receipt = Read-WinMintUsbReceipt -WorkDirectory $WorkDirectory
-    $mediaDir = Join-Path $WorkDirectory 'media'
-    Assert-WinMintUsbReceiptSource -MediaDir $mediaDir -Receipt $receipt
+    $bound = Get-WinMintUsbBoundReceipt -WorkDirectory $WorkDirectory
+    $receipt = $bound.Receipt
+    $mediaDir = $bound.MediaDir
 
     $requiredBytes = [long] $receipt.Document.layout.requiredDiskBytes
     $identity = Get-WinMintUsbDiskIdentity -DiskNumber $DiskNumber

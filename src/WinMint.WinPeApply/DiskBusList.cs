@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text;
 
 using Microsoft.Win32.SafeHandles;
@@ -6,6 +6,7 @@ using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Storage.FileSystem;
+using Windows.Win32.System.Ioctl;
 
 namespace WinMint.WinPeApply;
 
@@ -52,17 +53,27 @@ internal static class DiskBusList
     internal static (bool Complete, List<(int Disk, string Bus)> Rows) Query()
     {
         List<(int Disk, string Bus)> rows = [];
+        bool queryFailed = false;
         for (int disk = 0; disk < 32; disk++)
         {
-            if (!TryQuery(disk, out string bus))
+            using SafeFileHandle handle = OpenDisk(disk);
+            if (handle.IsInvalid)
             {
+                queryFailed |= Marshal.GetLastPInvokeError() is not (2 or 3); // File/path not found.
                 continue;
             }
 
-            rows.Add((disk, bus));
+            if (TryQuery(handle, out STORAGE_BUS_TYPE bus))
+            {
+                rows.Add((disk, Name(bus)));
+            }
+            else
+            {
+                queryFailed = true;
+            }
         }
 
-        return (IsComplete(rows), rows);
+        return (!queryFailed && IsComplete(rows), rows);
     }
 
     internal static bool IsComplete(IReadOnlyList<(int Disk, string Bus)> rows)
@@ -83,10 +94,8 @@ internal static class DiskBusList
         return true;
     }
 
-    private static unsafe bool TryQuery(int disk, out string bus)
-    {
-        bus = "";
-        SafeFileHandle handle = PInvoke.CreateFile(
+    internal static unsafe SafeFileHandle OpenDisk(int disk) =>
+        PInvoke.CreateFile(
             $@"\\.\PhysicalDrive{disk}",
             (uint)GENERIC_ACCESS_RIGHTS.GENERIC_READ,
             FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE,
@@ -94,34 +103,57 @@ internal static class DiskBusList
             FILE_CREATION_DISPOSITION.OPEN_EXISTING,
             FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL,
             hTemplateFile: null);
-        if (handle.IsInvalid)
+
+    private static unsafe bool TryQuery(SafeFileHandle handle, out STORAGE_BUS_TYPE bus)
+    {
+        STORAGE_PROPERTY_QUERY query = new()
         {
-            handle.Dispose();
+            PropertyId = STORAGE_PROPERTY_ID.StorageDeviceProperty,
+            QueryType = STORAGE_QUERY_TYPE.PropertyStandardQuery,
+        };
+        ReadOnlySpan<byte> input = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref query, 1));
+        Span<byte> output = stackalloc byte[512];
+        bool ok = PInvoke.DeviceIoControl(handle, PInvoke.IOCTL_STORAGE_QUERY_PROPERTY, input, output, out uint returned);
+        uint size = ok && returned >= sizeof(STORAGE_DESCRIPTOR_HEADER)
+            ? MemoryMarshal.Read<STORAGE_DESCRIPTOR_HEADER>(output).Size
+            : 0;
+
+        if (!ok && Marshal.GetLastPInvokeError() is 122 or 234)
+        {
+            Span<byte> header = stackalloc byte[sizeof(STORAGE_DESCRIPTOR_HEADER)];
+            if (PInvoke.DeviceIoControl(handle, PInvoke.IOCTL_STORAGE_QUERY_PROPERTY, input, header, out uint headerBytes)
+                && headerBytes == header.Length)
+            {
+                size = MemoryMarshal.Read<STORAGE_DESCRIPTOR_HEADER>(header).Size;
+            }
+        }
+
+        if (size > output.Length && size <= 64 * 1024)
+        {
+            byte[] expanded = new byte[size];
+            ok = PInvoke.DeviceIoControl(handle, PInvoke.IOCTL_STORAGE_QUERY_PROPERTY, input, expanded, out returned);
+            return TryReadBus(ok ? expanded : [], returned, out bus);
+        }
+
+        return TryReadBus(ok ? output : [], returned, out bus);
+    }
+
+    internal static unsafe bool TryReadBus(ReadOnlySpan<byte> output, uint returned, out STORAGE_BUS_TYPE bus)
+    {
+        bus = default;
+        if (returned < sizeof(STORAGE_DEVICE_DESCRIPTOR) || returned > output.Length)
+        {
             return false;
         }
 
-        try
+        STORAGE_DEVICE_DESCRIPTOR descriptor = MemoryMarshal.Read<STORAGE_DEVICE_DESCRIPTOR>(output);
+        if (descriptor.Version < sizeof(STORAGE_DEVICE_DESCRIPTOR) || descriptor.Version > descriptor.Size
+            || descriptor.Size > returned)
         {
-            // StorageDeviceProperty + PropertyStandardQuery. Both values are 0.
-            Span<byte> input = stackalloc byte[8];
-            Span<byte> output = stackalloc byte[512];
-            if (!PInvoke.DeviceIoControl(handle, PInvoke.IOCTL_STORAGE_QUERY_PROPERTY, input, output, out uint returned))
-            {
-                return false;
-            }
-
-            // STORAGE_DEVICE_DESCRIPTOR.BusType is the uint at offset 28.
-            if (returned < 32)
-            {
-                return false;
-            }
-
-            bus = Name(BinaryPrimitives.ReadUInt32LittleEndian(output.Slice(28, 4)));
-            return true;
+            return false;
         }
-        finally
-        {
-            handle.Dispose();
-        }
+
+        bus = descriptor.BusType;
+        return true;
     }
 }

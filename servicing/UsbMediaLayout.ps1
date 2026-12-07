@@ -168,6 +168,29 @@ function Assert-WinMintUsbReceiptSource {
     }
 }
 
+function Get-WinMintUsbBoundReceipt {
+    param([Parameter(Mandatory)] [string] $WorkDirectory)
+
+    $receipt = Read-WinMintUsbReceipt -WorkDirectory $WorkDirectory
+    $mediaDir = Join-Path $WorkDirectory 'media'
+    Assert-WinMintUsbReceiptSource -MediaDir $mediaDir -Receipt $receipt
+    return [pscustomobject]@{
+        Receipt = $receipt
+        MediaDir = $mediaDir
+    }
+}
+
+function Get-WinMintUsbEntryRoot {
+    param(
+        [Parameter(Mandatory)] [string] $Destination,
+        [Parameter(Mandatory)] [string] $BootRoot,
+        [Parameter(Mandatory)] [string] $PayloadRoot
+    )
+    # Publisher emits lowercase destination values. Placement keeps that exact spelling.
+    if ($Destination -ceq 'both') { return @($BootRoot, $PayloadRoot) }
+    return @($PayloadRoot)
+}
+
 function Copy-WinMintUsbReceiptContent {
     param(
         [Parameter(Mandatory)] [string] $MediaDir,
@@ -177,7 +200,8 @@ function Copy-WinMintUsbReceiptContent {
     )
     foreach ($entry in @($Receipt.Document.files)) {
         $source = Resolve-WinMintUsbEntryPath -Root $MediaDir -RelativePath ([string] $entry.path)
-        $targets = if ([string] $entry.destination -ceq 'both') { @($BootRoot, $PayloadRoot) } else { @($PayloadRoot) }
+        $targets = Get-WinMintUsbEntryRoot -Destination ([string] $entry.destination) `
+            -BootRoot $BootRoot -PayloadRoot $PayloadRoot
         foreach ($root in $targets) {
             $destination = Resolve-WinMintUsbEntryPath -Root $root -RelativePath ([string] $entry.path)
             $parent = Split-Path -Parent $destination
@@ -194,7 +218,8 @@ function Test-WinMintUsbReceiptContent {
         [Parameter(Mandatory)] $Receipt
     )
     foreach ($entry in @($Receipt.Document.files)) {
-        $targets = if ([string] $entry.destination -ceq 'both') { @($BootRoot, $PayloadRoot) } else { @($PayloadRoot) }
+        $targets = Get-WinMintUsbEntryRoot -Destination ([string] $entry.destination) `
+            -BootRoot $BootRoot -PayloadRoot $PayloadRoot
         foreach ($root in $targets) {
             $path = Resolve-WinMintUsbEntryPath -Root $root -RelativePath ([string] $entry.path)
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "USB target file missing: $($entry.path)" }

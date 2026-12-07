@@ -1,7 +1,7 @@
 #requires -Version 7.6
 <#
 .SYNOPSIS
-  Gate B wipe ISO: Release + package-strict Apply → apply assert (FU posture on Release).
+  Build the Gate B image with Release quality and strict package settings.
 .NOTES
   Workdir defaults to %LOCALAPPDATA%\WinMint\work\gate-b so TEMP toolkit cleanup cannot delete the Output ISO.
   # Must match HostDefaults.GateBWorkDirectory in WinMint.Orchestrator.

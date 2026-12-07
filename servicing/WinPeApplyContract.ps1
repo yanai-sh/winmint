@@ -79,8 +79,7 @@ function Get-WinPeApplyDefect {
             $defects += 'LaunchApply.cmd predates the target-disk guard (no winmint_pick): it would erase disk 0'
         }
         # The stick is the volume WinPE booted from, not a diskpart Type line that says USB.
-        # The boot-disk subroutine is defined below the format; the call that runs first is what matters.
-        $findAt = $body.IndexOf('call :winmint_find_install')
+        $resolveAt = $body.IndexOf('--install-boot resolve')
         $formatAt = $body.IndexOf('echo format quick fs=ntfs label=Windows')
         if ($body -match '(?m)^[ \t]*echo clean\b') {
             $defects += 'LaunchApply.cmd must not clean the whole disk'
@@ -88,10 +87,10 @@ function Get-WinPeApplyDefect {
         if ($body -match 'delete partition') {
             $defects += 'LaunchApply.cmd must not delete an existing partition'
         }
-        if ($body -notmatch 'PEBootRamdiskSourceDrive' -or $body -notmatch 'call :winmint_boot_disk' -or
+        if ($body -notmatch 'if not "%BOOTDISK%"=="%PAYLOADDISK%" exit /b 1' -or
             $body -notmatch 'if "%N%"=="%BOOTDISK%"' -or
-            $findAt -lt 0 -or $formatAt -lt 0 -or $findAt -ge $formatAt) {
-            $defects += 'LaunchApply.cmd must resolve PEBootRamdiskSourceDrive and skip that disk before it formats the Windows partition'
+            $resolveAt -lt 0 -or $formatAt -lt 0 -or $resolveAt -ge $formatAt) {
+            $defects += 'LaunchApply.cmd must bind the WinPE source and skip that disk before it formats the Windows partition'
         }
         $backupAt = $body.IndexOf('winmint-esp-backup')
         if ($backupAt -lt 0 -or $backupAt -ge $formatAt) {
@@ -110,13 +109,6 @@ function Get-WinPeApplyDefect {
         if ($body -notmatch 'wpeutil shutdown') {
             $defects += 'LaunchApply.cmd must shut down instead of erasing when WinMint is already installed'
         }
-        $installAt = $body.IndexOf('if not exist "%INSTALL%:\winmint-install.txt"')
-        $seeAt = $body.IndexOf('call :winmint_see_payload')
-        $diskpartAt = $body.IndexOf('diskpart /s')
-        if ($installAt -lt 0 -or $seeAt -lt 0 -or $findAt -lt 0 -or $diskpartAt -lt 0 -or
-            $seeAt -ge $installAt -or $installAt -ge $findAt -or $installAt -ge $diskpartAt) {
-            $defects += 'LaunchApply.cmd must read winmint-install.txt before diskpart and before it resolves the boot disk'
-        }
         if ($body -notmatch '/offline /bootex') {
             $defects += 'LaunchApply.cmd must bcdboot /offline /bootex (2023 UEFI CA boot manager)'
         }
@@ -125,12 +117,17 @@ function Get-WinPeApplyDefect {
             $defects += 'LaunchApply.cmd must register WinRE from the recovery letter'
         }
         # A bare wpeinit waits on Wi-Fi DHCP. The blue desktop never reaches shutdown.
-        $earlyAt = $body.IndexOf('if not exist "%SEEN%:\winmint-install.txt"')
         $initAt = $body.IndexOf('call :winmint_init_pe')
-        $longAt = $body.IndexOf('for /L %%i in (1,1,10) do if not defined SEEN call :winmint_see_payload')
-        if ($earlyAt -lt 0 -or $initAt -lt 0 -or $longAt -lt 0 -or $earlyAt -ge $initAt -or $initAt -ge $longAt -or
-            $body -notmatch 'wpeinit -unattend:"%~dp0wpeinit\.xml"' -or $body -match '(?m)^call wpeinit\s*$') {
-            $defects += 'LaunchApply.cmd must shut down a missing install file before wpeinit, and wpeinit must disable the network'
+        $probeAt = $body.IndexOf('goto :winmint_boot_probe')
+        $diskpartAt = $body.IndexOf('diskpart /s')
+        $verifyAt = $body.IndexOf('call :winmint_verify_boot')
+        if ($initAt -lt 0 -or $resolveAt -le $initAt -or $probeAt -le $resolveAt -or $diskpartAt -le $probeAt -or
+            $verifyAt -le $resolveAt -or $verifyAt -ge $formatAt -or
+            $body -notmatch '--install-boot verify' -or $body -notmatch '--install-boot cleanup') {
+            $defects += 'LaunchApply.cmd must bind the boot payload before probe or target discovery and revalidate before target mutation'
+        }
+        if ($body -notmatch 'wpeinit -unattend:"%~dp0wpeinit\.xml"' -or $body -match '(?m)^call wpeinit\s*$') {
+            $defects += 'LaunchApply.cmd must initialize WinPE with networking disabled'
         }
     }
 
@@ -215,6 +212,36 @@ function Test-WinMintWinPeDesktopJpeg {
     return $false
 }
 
+function Get-WinMintUsbRequiredMediaPath {
+    <#
+    .SYNOPSIS
+      Relative paths every USB media tree must publish before the receipt is written.
+    #>
+    return , ([string[]]@(
+            'efi/boot/bootaa64.efi',
+            'efi/microsoft/boot/bootmgfw.efi',
+            'efi/microsoft/boot/boot.stl',
+            'sources/boot.wim',
+            'sources/install.wim',
+            'sources/.winmint-boot-apply'
+        ))
+}
+
+function Get-WinPeApplyInspectRelativePath {
+    <#
+    .SYNOPSIS
+      Files Get-WinPeApplyDefect reads inside a mounted or extracted boot.wim index.
+      Forward slashes match wimlib extract paths; Join-Path accepts them on Windows.
+    #>
+    return , ([string[]]@(
+            'Windows/System32/LaunchApply.cmd',
+            'Windows/System32/winpeshl.ini',
+            'Windows/System32/WinMintApply.exe',
+            'Windows/System32/winpe.jpg',
+            'Windows/System32/wpeinit.xml'
+        ))
+}
+
 function Get-WinPeWimIndex {
     <#
     .SYNOPSIS
@@ -235,6 +262,62 @@ function Get-WinPeWimIndex {
         $found.Add([int] $match.Groups[1].Value)
     }
     return , ([int[]] $found.ToArray())
+}
+
+function Get-WinPeBootWimIndex {
+    <#
+    .SYNOPSIS
+      Explicit boot.wim indexes for DISM or wimlib inspection. Empty text fails.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Text
+    )
+
+    $indexes = Get-WinPeWimIndex -Text $Text
+    if ($indexes.Count -eq 0) { throw 'boot.wim has no indexes' }
+    return , $indexes
+}
+
+function Get-WinPeApplyIndexDefect {
+    <#
+    .SYNOPSIS
+      Walk boot.wim indexes through a caller-owned view opener. Return indexed findings.
+      Mount, extract, cleanup, and mount ownership stay in -InspectIndex.
+      Stops on the first defective index unless -All is set.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNull()]
+        [int[]] $Index,
+        [Parameter(Mandatory)]
+        [scriptblock] $InspectIndex,
+        [switch] $All
+    )
+
+    $findings = [Collections.Generic.List[object]]::new()
+    foreach ($i in $Index) {
+        $raw = & $InspectIndex $i
+        # Keep a real string[] under Set-StrictMode. A one-defect return unwraps to [string].
+        if ($null -eq $raw) {
+            $defects = [string[]]@()
+        }
+        elseif ($raw -is [string]) {
+            $defects = [string[]]@($raw)
+        }
+        else {
+            $defects = [string[]]@($raw)
+        }
+        if ($defects.Length -gt 0) {
+            $findings.Add([pscustomobject]@{
+                    Index = $i
+                    Defect = $defects
+                })
+            if (-not $All) { break }
+        }
+    }
+    return , $findings
 }
 
 function Test-WinMintBootManagerCa2023 {

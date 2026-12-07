@@ -128,34 +128,25 @@ public class WinPeApplyPlanTests
         Assert.DoesNotContain("setup.exe", payload, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("/legacy", payload, StringComparison.Ordinal);
         Assert.DoesNotContain("select disk 0", payload, StringComparison.Ordinal);
-        Assert.Contains("PEBootRamdiskSourceDrive", payload, StringComparison.Ordinal);
         Assert.Contains("if \"%N%\"==\"%BOOTDISK%\"", payload, StringComparison.Ordinal);
         int formatAt = payload.IndexOf("echo format quick fs=ntfs label=Windows", StringComparison.Ordinal);
         Assert.True(
-            payload.IndexOf("call :winmint_find_install", StringComparison.Ordinal)
+            payload.IndexOf("--install-boot resolve", StringComparison.Ordinal)
                 < formatAt,
             "The WinPE boot disk must be resolved before the Windows partition is formatted.");
         Assert.True(
             payload.IndexOf("winmint-esp-backup", StringComparison.Ordinal) is int backupAt && backupAt >= 0 && backupAt < formatAt,
             "The EFI partition must be copied before the Windows partition is formatted.");
-        int installAt = payload.IndexOf("if not exist \"%INSTALL%:\\winmint-install.txt\"", StringComparison.Ordinal);
-        int seeAt = payload.IndexOf("call :winmint_see_payload", StringComparison.Ordinal);
-        int findAt = payload.IndexOf("call :winmint_find_install", StringComparison.Ordinal);
-        int diskpartAt = payload.IndexOf("diskpart /s", StringComparison.Ordinal);
-        Assert.True(seeAt >= 0 && installAt > seeAt && findAt > installAt && diskpartAt > installAt,
-            "A stick without the install file must shut down before diskpart and before boot-disk resolution.");
-        int unarmedAt = payload.IndexOf("install file is not present", StringComparison.Ordinal);
         int initAt = payload.IndexOf("call :winmint_init_pe", StringComparison.Ordinal);
-        int wpeinitAt = payload.IndexOf("wpeinit -unattend:", StringComparison.Ordinal);
-        int searchAt = payload.IndexOf(
-            "for /L %%i in (1,1,10) do if not defined SEEN call :winmint_see_payload",
-            StringComparison.Ordinal);
-        Assert.True(
-            unarmedAt >= 0 && wpeinitAt >= 0 && initAt > unarmedAt && searchAt > initAt
-                && installAt > searchAt && wpeinitAt < searchAt && diskpartAt > wpeinitAt && diskpartAt > unarmedAt,
-            "An unarmed stick must shut down, and WinPE must start with network off, before the payload search and before diskpart.");
+        int resolveAt = payload.IndexOf("--install-boot resolve", StringComparison.Ordinal);
+        int unarmedAt = payload.IndexOf("install file is not present", StringComparison.Ordinal);
+        int diskpartAt = payload.IndexOf("diskpart /s", StringComparison.Ordinal);
+        Assert.True(initAt >= 0 && resolveAt > initAt && unarmedAt > resolveAt && diskpartAt > unarmedAt,
+            "Network-off WinPE initialization and the bound payload decision must precede target discovery.");
+        Assert.Contains("wpeinit -unattend:", payload, StringComparison.Ordinal);
         Assert.Contains("wpeinit -unattend:\"%~dp0wpeinit.xml\"", payload, StringComparison.Ordinal);
         Assert.DoesNotContain("call wpeinit", payload, StringComparison.Ordinal);
+        Assert.DoesNotContain("call :winmint_see_payload", payload, StringComparison.Ordinal);
         string wpeinitXml = File.ReadAllText(FindRepoFile("payload", "winpe", "wpeinit.xml"));
         Assert.Contains("<EnableNetwork>false</EnableNetwork>", wpeinitXml, StringComparison.Ordinal);
         Assert.Contains("processorArchitecture=\"arm64\"", wpeinitXml, StringComparison.Ordinal);
@@ -201,9 +192,9 @@ public class WinPeApplyPlanTests
         foreach (string reader in new[] { patcher, gate })
         {
             Assert.Contains("/Get-WimInfo", reader, StringComparison.Ordinal);
-            Assert.Contains("Index : (\\d+)", reader, StringComparison.Ordinal);
-            Assert.Contains("foreach ($index in $indexes)", reader, StringComparison.Ordinal);
-            Assert.Contains("/Index:$index", reader, StringComparison.Ordinal);
+            Assert.Contains("Get-WinPeBootWimIndex", reader, StringComparison.Ordinal);
+            Assert.Contains("Get-WinPeApplyIndexDefect", reader, StringComparison.Ordinal);
+            Assert.DoesNotContain("Index : (\\d+)", reader, StringComparison.Ordinal);
             Assert.Contains("/MountDir:$bootMount", reader, StringComparison.Ordinal);
             Assert.DoesNotContain("/Index:1 /MountDir:$bootMount", reader, StringComparison.Ordinal);
         }
@@ -213,7 +204,7 @@ public class WinPeApplyPlanTests
                 < patcher.IndexOf("if (Test-Path -LiteralPath $bootMarker)", StringComparison.Ordinal),
             "Patcher must enumerate boot.wim indexes before marker skip certification.");
         Assert.Contains(
-            "Test-LaunchApplyPatched -Wim $bootWim -Mount $bootMount -Index $index",
+            "Test-LaunchApplyPatched -Wim $bootWim -Mount $bootMount -Index $Index",
             patcher,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -226,11 +217,11 @@ public class WinPeApplyPlanTests
             StringComparison.Ordinal);
         Assert.Contains("Get-WinPeApplyHelperPath", patcher, StringComparison.Ordinal);
         Assert.True(
-            gate.IndexOf("foreach ($index in $indexes)", StringComparison.Ordinal)
+            gate.IndexOf("Get-WinPeApplyIndexDefect", StringComparison.Ordinal)
                 < gate.IndexOf(
                     "Get-WinPeApplyDefect -MountDir $bootMount -WorkDirectory $WorkDirectory",
                     StringComparison.Ordinal),
-            "Gate must evaluate the shared apply contract inside its all-index loop.");
+            "Gate must evaluate the shared apply contract inside Get-WinPeApplyIndexDefect.");
     }
 
     [Fact]

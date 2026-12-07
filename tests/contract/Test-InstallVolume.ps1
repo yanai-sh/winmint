@@ -7,49 +7,16 @@ function Read-RepoText([string] $RelativePath) {
     return Get-Content -LiteralPath (Join-Path $repo $RelativePath) -Raw -Encoding utf8
 }
 
-$letters = 'C D E F G H I J K L M N O P Q R S T U V W Y Z'
-
-foreach ($relative in @('payload/winpe/LaunchApply.cmd')) {
-    $text = Read-RepoText $relative
-    $lines = @($text -split '\r?\n')
-
-    $walk = @($lines | Where-Object { $_ -match 'for %%d in \(' })
-    if ($walk.Count -ne 1) {
-        throw "$relative must walk letters once to read markers, then confirm that letter"
-    }
-    $seenAssign = 'if not defined SEEN if exist %%d:\usb-media.json if exist %%d:\sources\install.wim set "SEEN=%%d"'
-    $seen = @($lines | Where-Object { $_.Trim() -eq $seenAssign })
-    if ($seen.Count -ne 1) {
-        throw "$relative must record a payload letter without setting INSTALL"
-    }
-    foreach ($one in $walk) {
-        if ($one -notmatch [regex]::Escape("for %%d in ($letters)")) {
-            throw "$relative must walk $letters in that order"
-        }
-        $listed = [regex]::Match($one, 'for %%d in \((?<letters>[^)]*)\)').Groups['letters'].Value
-        foreach ($letter in ($listed -split '\s+' | Where-Object { $_ })) {
-            if ($letter -ceq 'X') {
-                throw "$relative must not include X in the letter list"
-            }
-        }
-        if ($listed -match '(?i)(^|\s)X(\s|$)') {
-            throw "$relative must not include X in the letter list"
-        }
-    }
-
-    if (@($lines | Where-Object { $_ -match 'call :winmint_accept_install %%d' }).Count -ne 0) {
-        throw "$relative must not accept a different letter after the install file was read"
-    }
-    $sets = @($lines | Where-Object { $_.Trim() -eq 'call :winmint_accept_install %INSTALL%' })
-    if ($sets.Count -ne 1) {
-        throw "$relative must confirm the letter that held the install file"
-    }
-    if (@($lines | Where-Object { $_.Trim() -eq 'for /L %%i in (1,1,10) do if not defined PAYLOADDISK if not defined WINMINT_BOOT_TAG call :winmint_find_install' }).Count -ne 1) {
-        throw "$relative must retry boot-disk confirmation ten times"
-    }
-    if ($text -match 'set INSTALL=%%d') {
-        throw "$relative must not set INSTALL from the drive walk; :winmint_accept_install checks the boot disk first"
-    }
+$launch = Read-RepoText 'payload/winpe/LaunchApply.cmd'
+$resolveAt = $launch.IndexOf('--install-boot resolve', [StringComparison]::Ordinal)
+$readAt = $launch.IndexOf('call :winmint_read_bootdec', [StringComparison]::Ordinal)
+$restore = 'call :winmint_verify_boot\s+if errorlevel 1 exit /b 1\s+call :winmint_restore_esp'
+$format = 'call :winmint_verify_boot\s+if errorlevel 1 exit /b 1\s+if defined RESUME goto :winmint_resume'
+if ($resolveAt -lt 0 -or $readAt -le $resolveAt -or
+    $launch -notmatch 'if not "%BOOTDISK%"=="%PAYLOADDISK%" exit /b 1' -or
+    $launch -notmatch $restore -or $launch -notmatch $format -or
+    $launch -match 'winmint_accept_install|mountvol /e') {
+    throw 'LaunchApply must use the same-disk payload from the native resolver and revalidate before restore or format'
 }
 
 Write-Output 'Test-InstallVolume ok'

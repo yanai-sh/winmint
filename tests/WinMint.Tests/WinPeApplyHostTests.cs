@@ -4,6 +4,49 @@ namespace WinMint.Tests;
 
 public class WinPeApplyHostTests
 {
+    [Theory]
+    [InlineData("0123456789abcdef0123456789abcdef", true)]
+    [InlineData("0123456789abcdef0123456789abcde", false)]
+    [InlineData("0123456789abcdef0123456789abcdef\r\n", false)]
+    [InlineData("0123456789abcdef0123456789abcdeF", false)]
+    [InlineData("0123456789abcdef0123456789abcde&", false)]
+    [InlineData("0123456789abcdef0123456789abcdé", false)]
+    [InlineData("0123456789abcdef0123456789abcde\0", false)]
+    [InlineData(null, false)]
+    public void Boot_probe_challenge_accepts_only_exact_lowercase_ascii_hex(string? marker, bool valid)
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("winmint-boot-challenge");
+        try
+        {
+            string input = Path.Combine(directory.FullName, "input.txt");
+            string output = Path.Combine(directory.FullName, "challenge.txt");
+            if (marker is not null)
+            {
+                File.WriteAllText(input, marker);
+            }
+
+            int code = WinPeApplyHost.Dispatch(
+                ["--read-probe-challenge", input, output],
+                () => throw new InvalidOperationException("Probe validation must not start the launcher."),
+                () => throw new InvalidOperationException("Probe validation must not show the splash."));
+
+            Assert.Equal(valid ? 0 : 1, code);
+            if (valid)
+            {
+                Assert.Equal(marker, File.ReadAllText(output));
+                Assert.Equal(32, new FileInfo(output).Length);
+            }
+            else
+            {
+                Assert.False(File.Exists(output));
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void Escape_before_format_stops_the_launcher()
     {

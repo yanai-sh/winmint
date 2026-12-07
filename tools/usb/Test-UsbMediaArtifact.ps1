@@ -15,9 +15,9 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repo 'servicing\WinPeApplyContract.ps1')
 $work = (Resolve-Path -LiteralPath $WorkDirectory).Path
 
-$receipt = Read-WinMintUsbReceipt -WorkDirectory $work
-$mediaDir = Join-Path $work 'media'
-Assert-WinMintUsbReceiptSource -MediaDir $mediaDir -Receipt $receipt
+$bound = Get-WinMintUsbBoundReceipt -WorkDirectory $work
+$receipt = $bound.Receipt
+$mediaDir = $bound.MediaDir
 
 $wimlib = (Get-Command $WimlibImagexPath -ErrorAction Stop).Source
 $wimEvidence = @()
@@ -40,32 +40,31 @@ $bootInfo = & $wimlib info $bootWim 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {
     throw "wimlib info failed for sources/boot.wim with exit code $LASTEXITCODE"
 }
-$indexes = Get-WinPeWimIndex -Text $bootInfo
-if ($indexes.Count -eq 0) { throw 'boot.wim has no indexes' }
-$applyPaths = @(
-    'Windows/System32/LaunchApply.cmd',
-    'Windows/System32/winpeshl.ini',
-    'Windows/System32/WinMintApply.exe',
-    'Windows/System32/winpe.jpg',
-    'Windows/System32/wpeinit.xml'
-)
+$indexes = Get-WinPeBootWimIndex -Text $bootInfo
+$applyPaths = Get-WinPeApplyInspectRelativePath
 $extractRoot = Join-Path ([IO.Path]::GetTempPath()) ('winmint-usb-static-boot-' + [guid]::NewGuid().ToString('N'))
 try {
-    foreach ($index in $indexes) {
-        $mountDir = Join-Path $extractRoot ([string] $index)
+    $findings = Get-WinPeApplyIndexDefect -Index $indexes -InspectIndex {
+        param([int] $Index)
+        $mountDir = Join-Path $extractRoot ([string] $Index)
         New-Item -ItemType Directory -Force -Path $mountDir | Out-Null
         $extractExit = 0
         foreach ($applyPath in $applyPaths) {
-            & $wimlib extract $bootWim ([string] $index) $applyPath "--dest-dir=$mountDir" --preserve-dir-structure --no-acls 2>&1 | Out-Null
+            & $wimlib extract $bootWim ([string] $Index) $applyPath "--dest-dir=$mountDir" --preserve-dir-structure --no-acls 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0 -and $extractExit -eq 0) { $extractExit = $LASTEXITCODE }
         }
         $defects = Get-WinPeApplyDefect -MountDir $mountDir -WorkDirectory $work
         if ($defects.Count -gt 0) {
-            throw "USB media boot.wim index ${index} is not WinPE apply media: $($defects -join '; ')"
+            return , $defects
         }
         if ($extractExit -ne 0) {
-            throw "wimlib extract failed for sources/boot.wim index ${index} with exit code $extractExit"
+            throw "wimlib extract failed for sources/boot.wim index ${Index} with exit code $extractExit"
         }
+        return , ([string[]]@())
+    }
+    if ($findings.Count -gt 0) {
+        $finding = $findings[0]
+        throw "USB media boot.wim index $($finding.Index) is not WinPE apply media: $($finding.Defect -join '; ')"
     }
 }
 finally {

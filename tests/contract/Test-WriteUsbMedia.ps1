@@ -85,6 +85,14 @@ try {
     Remove-Item -LiteralPath (Join-Path $work 'logs\digests.json') -Force
     Assert-Throws { Read-WinMintUsbReceipt -WorkDirectory $work } 'Digest map missing'
 
+    Set-Content -LiteralPath (Join-Path $work 'logs\digests.json') -Encoding utf8 `
+        -Value (@{ 'usbMedia.sha256' = $receiptSha } | ConvertTo-Json)
+    $media = Join-Path $work 'media'
+    New-Item -ItemType Directory -Force -Path $media | Out-Null
+    $boundEmpty = Get-WinMintUsbBoundReceipt -WorkDirectory $work
+    if ($boundEmpty.Receipt.Sha256 -cne $receiptSha) { throw 'bound receipt digest binding' }
+    if ($boundEmpty.MediaDir -cne $media) { throw 'bound receipt media directory' }
+
     $source = Join-Path $tmp 'source'
     $boot = Join-Path $tmp 'boot'
     $payload = Join-Path $tmp 'payload'
@@ -102,13 +110,61 @@ try {
                 })
         }
     }
+    $bothRoots = @(Get-WinMintUsbEntryRoot -Destination 'both' -BootRoot $boot -PayloadRoot $payload)
+    if ($bothRoots.Count -ne 2 -or $bothRoots[0] -cne $boot -or $bothRoots[1] -cne $payload) {
+        throw 'both-destination roots must be boot then payload'
+    }
     Assert-WinMintUsbReceiptSource -MediaDir $source -Receipt $receipt
     Copy-WinMintUsbReceiptContent -MediaDir $source -BootRoot $boot -PayloadRoot $payload -Receipt $receipt
     Test-WinMintUsbReceiptContent -BootRoot $boot -PayloadRoot $payload -Receipt $receipt
+    if (-not (Test-Path -LiteralPath (Join-Path $boot 'efi\boot\bootaa64.efi') -PathType Leaf)) {
+        throw 'both-destination must land on the boot root'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $payload 'efi\boot\bootaa64.efi') -PathType Leaf)) {
+        throw 'both-destination must land on the payload root'
+    }
     Set-Content -LiteralPath (Join-Path $payload 'efi\boot\bootaa64.efi') -Value 'changed' -Encoding utf8
     Assert-Throws {
         Test-WinMintUsbReceiptContent -BootRoot $boot -PayloadRoot $payload -Receipt $receipt
     } 'target (length|digest) mismatch'
+
+    $payloadOnlySource = Join-Path $tmp 'payload-only-source'
+    $payloadOnlyBoot = Join-Path $tmp 'payload-only-boot'
+    $payloadOnlyPayload = Join-Path $tmp 'payload-only-payload'
+    New-Item -ItemType Directory -Force -Path (Join-Path $payloadOnlySource 'sources'), $payloadOnlyBoot, $payloadOnlyPayload | Out-Null
+    $installFile = Join-Path $payloadOnlySource 'sources\install.wim'
+    Set-Content -LiteralPath $installFile -Value 'install-fixture' -Encoding utf8 -NoNewline
+    $installSha = (Get-FileHash -LiteralPath $installFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $payloadOnlyReceipt = [pscustomobject]@{
+        Document = [pscustomobject]@{
+            files = @([pscustomobject]@{
+                    path = 'sources/install.wim'
+                    destination = 'payload'
+                    length = (Get-Item $installFile).Length
+                    sha256 = $installSha
+                })
+        }
+    }
+    $payloadRoots = @(Get-WinMintUsbEntryRoot -Destination 'payload' -BootRoot $payloadOnlyBoot -PayloadRoot $payloadOnlyPayload)
+    if ($payloadRoots.Count -ne 1 -or $payloadRoots[0] -cne $payloadOnlyPayload) {
+        throw 'payload-only destination roots must be payload alone'
+    }
+    Assert-WinMintUsbReceiptSource -MediaDir $payloadOnlySource -Receipt $payloadOnlyReceipt
+    Copy-WinMintUsbReceiptContent -MediaDir $payloadOnlySource -BootRoot $payloadOnlyBoot `
+        -PayloadRoot $payloadOnlyPayload -Receipt $payloadOnlyReceipt
+    Test-WinMintUsbReceiptContent -BootRoot $payloadOnlyBoot -PayloadRoot $payloadOnlyPayload `
+        -Receipt $payloadOnlyReceipt
+    if (Test-Path -LiteralPath (Join-Path $payloadOnlyBoot 'sources\install.wim')) {
+        throw 'payload-only destination must not land on the boot root'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $payloadOnlyPayload 'sources\install.wim') -PathType Leaf)) {
+        throw 'payload-only destination must land on the payload root'
+    }
+
+    Set-Content -LiteralPath $sourceFile -Value 'staged-changed' -Encoding utf8 -NoNewline
+    Assert-Throws {
+        Assert-WinMintUsbReceiptSource -MediaDir $source -Receipt $receipt
+    } 'source (length|digest) changed'
 
     Assert-Throws {
         Resolve-WinMintUsbEntryPath -Root $payload -RelativePath '../escape'
@@ -131,10 +187,17 @@ if ($writer -match 'PhysicalDrive|WriteAllBytes') { throw 'writer must not raw-w
 if ($writer -notmatch 'UsbMediaLayout\.ps1') {
     throw 'Write-UsbMedia must dot-source UsbMediaLayout.ps1'
 }
+if ($writer -notmatch 'Get-WinMintUsbBoundReceipt') {
+    throw 'Write-UsbMedia must take the bound receipt from UsbMediaLayout'
+}
 $recheckAt = $writer.IndexOf('Assert-WinMintUsbIdentityUnchanged', [StringComparison]::Ordinal)
 $clearAt = $writer.LastIndexOf('Clear-Disk', [StringComparison]::Ordinal)
 if ($recheckAt -lt 0 -or $clearAt -lt 0 -or $recheckAt -ge $clearAt) {
     throw 'writer must recheck identity before Clear-Disk'
+}
+$probeImage = Get-Content -LiteralPath (Join-Path $repo 'tools\usb\New-UsbMediaTestImage.ps1') -Raw -Encoding utf8
+if ($probeImage -notmatch 'Get-WinMintUsbBoundReceipt') {
+    throw 'New-UsbMediaTestImage must take the bound receipt from UsbMediaLayout'
 }
 $layoutPath = Join-Path $repo 'servicing\UsbMediaLayout.ps1'
 $layout = Get-Content -LiteralPath $layoutPath -Raw -Encoding utf8
@@ -146,6 +209,25 @@ if ($layout -match 'BusType') {
 }
 if ($writer -match 'winmint-install\.txt' -or $layout -match 'winmint-install\.txt') {
     throw 'USB publish must not plant winmint-install.txt; the maintainer places that file'
+}
+$copyAt = $layout.IndexOf('function Copy-WinMintUsbReceiptContent', [StringComparison]::Ordinal)
+$testAt = $layout.IndexOf('function Test-WinMintUsbReceiptContent', [StringComparison]::Ordinal)
+$rootsAt = $layout.IndexOf('function Get-WinMintUsbEntryRoot', [StringComparison]::Ordinal)
+if ($rootsAt -lt 0 -or $copyAt -lt 0 -or $testAt -lt 0) {
+    throw 'USB layout must own copy, verify, and shared entry-root placement'
+}
+$copyBody = $layout.Substring($copyAt, $testAt - $copyAt)
+if ($copyBody -notmatch 'Get-WinMintUsbEntryRoot') {
+    throw 'copy must use the shared entry-root placement helper'
+}
+$testBody = $layout.Substring($testAt)
+$nextFn = $testBody.IndexOf("`nfunction ", 1)
+if ($nextFn -gt 0) { $testBody = $testBody.Substring(0, $nextFn) }
+if ($testBody -notmatch 'Get-WinMintUsbEntryRoot') {
+    throw 'verify must use the shared entry-root placement helper'
+}
+if (($copyBody -split 'destination -ceq').Count -gt 1 -or ($testBody -split 'destination -ceq').Count -gt 1) {
+    throw 'copy and verify must not re-interpret destination spelling'
 }
 $tokens = $null
 $parseErrors = $null

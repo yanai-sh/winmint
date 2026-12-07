@@ -79,18 +79,11 @@ function ConvertTo-WinMintUsbMediaReceipt {
     }
     if ($WimIndex -lt 1) { throw 'WimIndex must be positive' }
 
-    $required = @(
-        'efi/boot/bootaa64.efi',
-        'efi/microsoft/boot/bootmgfw.efi',
-        'efi/microsoft/boot/boot.stl',
-        'sources/boot.wim',
-        'sources/install.wim',
-        'sources/.winmint-boot-apply'
-    )
     $files = @(Get-WinMintUsbMediaFile -Root $MediaDir)
     $lookup = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $files) { $lookup.Add([string] $file.RelativePath, $file) }
-    foreach ($path in $required) {
+    $requiredMedia = Get-WinMintUsbRequiredMediaPath
+    foreach ($path in $requiredMedia) {
         if (-not $lookup.ContainsKey($path)) { throw "USB media required file missing: $path" }
     }
 
@@ -195,13 +188,12 @@ if ($MyInvocation.InvocationName -ne '.') {
     New-Item -ItemType Directory -Force -Path $bootMount | Out-Null
     try {
         $info = Invoke-WinMintDism -ArgumentList @('/English', '/Get-WimInfo', "/WimFile:$bootWim") -Stage 'Get-WimInfo' -PassThruText
-        $indexes = Get-WinPeWimIndex -Text $info
-        if ($indexes.Count -eq 0) { throw 'boot.wim has no indexes' }
-
-        foreach ($index in $indexes) {
-            Write-WinMintMountOwner -Kind boot -WorkDirectory $WorkDirectory -MountDirectory $bootMount -ImageFile $bootWim -SourceIndex $index | Out-Null
+        $indexes = Get-WinPeBootWimIndex -Text $info
+        $findings = Get-WinPeApplyIndexDefect -Index $indexes -InspectIndex {
+            param([int] $Index)
+            Write-WinMintMountOwner -Kind boot -WorkDirectory $WorkDirectory -MountDirectory $bootMount -ImageFile $bootWim -SourceIndex $Index | Out-Null
             try {
-                Invoke-WinMintDism -ArgumentList @('/English', '/Mount-Image', "/ImageFile:$bootWim", "/Index:$index", "/MountDir:$bootMount", '/ReadOnly') -Stage 'Mount-Image-ReadOnly'
+                Invoke-WinMintDism -ArgumentList @('/English', '/Mount-Image', "/ImageFile:$bootWim", "/Index:$Index", "/MountDir:$bootMount", '/ReadOnly') -Stage 'Mount-Image-ReadOnly'
             }
             catch {
                 $mountError = $_
@@ -216,10 +208,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             }
             $primaryError = $null
             try {
-                $defects = Get-WinPeApplyDefect -MountDir $bootMount -WorkDirectory $WorkDirectory
-                if ($defects.Count -gt 0) {
-                    throw "USB media boot.wim index ${index} is not WinPE apply media: $($defects -join '; ')"
-                }
+                return ,(Get-WinPeApplyDefect -MountDir $bootMount -WorkDirectory $WorkDirectory)
             }
             catch {
                 $primaryError = $_
@@ -231,11 +220,15 @@ if ($MyInvocation.InvocationName -ne '.') {
                     Remove-WinMintMountOwner -Kind boot
                 }
                 catch {
-                    $message = "Unmount boot.wim:${index} after apply check failed: $($_.Exception.Message)"
+                    $message = "Unmount boot.wim:${Index} after apply check failed: $($_.Exception.Message)"
                     if ($null -eq $primaryError) { throw $message }
                     Write-Warning "$message (preserving earlier error: $($primaryError.Exception.Message))"
                 }
             }
+        }
+        if ($findings.Count -gt 0) {
+            $finding = $findings[0]
+            throw "USB media boot.wim index $($finding.Index) is not WinPE apply media: $($finding.Defect -join '; ')"
         }
     }
     finally {
