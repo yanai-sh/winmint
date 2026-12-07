@@ -220,20 +220,53 @@ if ($SelfCheck) {
         $busyDir = Join-Path $tmp 'warm-media-acceptance'
         New-Item -ItemType Directory -Force -Path $busyDir | Out-Null
         Set-Content -LiteralPath (Join-Path $busyDir 'out.iso') -Value 'stale'
-        $holder = Start-Process -FilePath 'pwsh' -PassThru -WindowStyle Hidden -ArgumentList @(
-            '-NoProfile', '-Command',
-            '$m = [System.Threading.Mutex]::new($true, ''Global\WinMint.ImageServicing.v1''); Start-Sleep -Seconds 60'
-        )
+        $eventId = [guid]::NewGuid().ToString('n')
+        $readyName = "Local\WinMint.Hygiene.Ready.$eventId"
+        $releaseName = "Local\WinMint.Hygiene.Release.$eventId"
+        $ready = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, $readyName)
+        $release = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, $releaseName)
+        $holder = $null
         try {
-            Start-Sleep -Milliseconds 800
+            $holderCommand = @'
+$mutex = [System.Threading.Mutex]::new($false, 'Global\WinMint.ImageServicing.v1')
+$ready = [System.Threading.EventWaitHandle]::OpenExisting('__READY__')
+$release = [System.Threading.EventWaitHandle]::OpenExisting('__RELEASE__')
+$held = $false
+try {
+    try { $held = $mutex.WaitOne(30000) }
+    catch [System.Threading.AbandonedMutexException] { $held = $true }
+    if (-not $held) { throw 'SelfCheck holder could not acquire servicing mutex' }
+    [void]$ready.Set()
+    [void]$release.WaitOne(30000)
+}
+finally {
+    if ($held) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+    $ready.Dispose()
+    $release.Dispose()
+}
+'@
+            $holderCommand = $holderCommand.Replace('__READY__', $readyName).Replace('__RELEASE__', $releaseName)
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($holderCommand))
+            $holder = Start-Process -FilePath 'pwsh' -PassThru -WindowStyle Hidden -ArgumentList @(
+                '-NoProfile', '-EncodedCommand', $encoded
+            )
+            if (-not $ready.WaitOne(30000)) { throw 'SelfCheck mutex holder did not become ready' }
             Invoke-ArtifactHygiene -Root $tmp -KeepIso 0 -KeepWorkDirs 0 -MaxAgeDays 0 -SkipIfBusy
             if (-not (Test-Path -LiteralPath (Join-Path $busyDir 'out.iso'))) {
                 throw 'SkipIfBusy deleted while servicing mutex was held'
             }
         }
         finally {
-            Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 200
+            [void]$release.Set()
+            if ($null -ne $holder) {
+                if (-not $holder.WaitForExit(30000)) {
+                    Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+                }
+                $holder.Dispose()
+            }
+            $ready.Dispose()
+            $release.Dispose()
         }
 
         # Wipe
