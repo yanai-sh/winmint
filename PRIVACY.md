@@ -1,17 +1,13 @@
 # Privacy
 
-This repository is the maintainer's working tree. It is not ready for anyone else to run.
+WinMint has no telemetry service or crash-upload endpoint. Network access depends on the operation.
 
-WinMint does not send data off the PC unless you started that step.
-WinMint does not transfer information to networked systems unless the operator requested that operation.
+| Operation | Network activity |
+| --- | --- |
+| Live posture | The optional Surface driver step resolves and downloads a Microsoft MSI. |
+| Offline build | Same-train quality updates and selected Surface drivers can use the Microsoft Catalog and download servers. Windows images come from the operator. |
+| Bootstrap | GitHub supplies release metadata, toolkit archives, checksums, and PowerShell when needed. The optional Worker serves the bootstrap from GitHub. |
+| FirstLogon | The guest can probe Microsoft connectivity and use WinGet, Scoop, GitHub, WSL, and package vendor servers for downloads. |
+| Maintainer USB probe | The optional PiKVM probe sends a test image to the operator's PiKVM. |
 
-When you do, it may contact:
-
-- **GitHub** — download the toolkit zip and checksum, and look up release tags.
-- **Microsoft** — you supply the Windows ISO. Servicing can use DISM on that file. Optional Surface drivers and WinGet use Microsoft's servers.
-- **WinGet / Scoop** — only if you chose those apps and first sign-in installs them.
-- **Package vendor sites** — whatever those apps download.
-
-Work folders and the output ISO stay where you put them. Logs may remain under `%ProgramData%\WinMint\`. A local copy of extracted Windows may remain under `%ProgramData%\WinMint\Servicing\` so a later build can skip re-extracting. That copy is not uploaded.
-
-No telemetry service, no crash-upload endpoint, and no SignPath traffic from your PC until a signed GitHub Release exists and you download it.
+Build artifacts, logs, and cached Windows media are stored locally. Guest evidence may remain under `%ProgramData%\WinMint\`. Review any evidence before sharing it.

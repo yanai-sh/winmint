@@ -1,21 +1,5 @@
-# ADR-016: Wizard never exposes Lane
+# ADR-016 — The Wizard owns its shipping image quality
 
-**Status:** Accepted · **Date:** 2026-10-06 · **Updated:** 2026-10-07
+Use shipping image quality in Wizard Apply. Keep the image-quality override in CLI and maintainer harnesses. The Wizard collects user intent through Station outcomes and software choices.
 
-### Context
-
-`Test` | `Release` (**Lane**) is an image-quality run override for pre-release harnesses (Smoke, Host Apply, maintainer Cli). Final users must not choose compression/cleanup trade-offs or learn the word Lane; their chooser is **Station outcome** (Comfort / Minimal / Power). Early alpha Wizard UI exposed Test/Release chips; that path is gone.
-
-### Rejected
-
-- Keeping Test vs Release as a Wizard radio for end users.
-- Retiring Lane from Cli/Smoke immediately (harness still needs a fast Test path).
-- Teaching Lane as part of the Station UX story.
-
-### Decision
-
-The shipping Wizard Apply path uses shipping image-quality / Gate B semantics only — no Lane control in the UI (Wizard draft compile pins Release). Cli, Smoke, and other maintainer tools may keep `Test` | `Release`. Do not restore Wizard Lane chips as a “feature.”
-
-### Review trigger
-
-A deliberate product shift to expose image-quality trade-offs to end users, or harnesses that no longer need a distinct Test export path.
+Reject offering the harness's fast-build mode as a user-facing choice. The quality setting controls build and validation tradeoffs, while Station outcomes express what the user wants installed.

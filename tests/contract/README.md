@@ -1,15 +1,5 @@
 # Contract tests
 
-Prove a script whose runtime host cannot exist on a dev box, or a PowerShell helper whose OS commands are injected.
+Use these PowerShell tests for platform boundaries that can be exercised with fixtures or injected OS commands, including DISM, WinPE, media layout, and release tooling. In-process .NET tests live in [WinMint.Tests](../WinMint.Tests/).
 
-Belongs here:
-
-- WinPE / DISM / GitHub-release / Prepared-media helpers driven with fixtures (no live ISO, no live WinPE).
-- Thin policy/docs contracts that fail if required operator sentences disappear (not a living design overlay).
-
-Does not belong here:
-
-- In-process C# module tests (`tests/WinMint.Tests`).
-- Hyper-V Smoke (S4) or Host Apply (S5).
-
-`just check` discovers `tests/contract/Test-*.ps1`. CI runs the same discovery.
+The [check gate](../../tools/host/Invoke-CheckGate.ps1) discovers `Test-*.ps1` in this directory. Hardware and Hyper-V acceptance use the [maintainer recipes](../../docs/maintainer.md).

@@ -95,9 +95,6 @@ source-media-cache-contract:
 mount-recovery-contract:
     pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-WinMintMountRecovery.ps1'
 
-release-signing-policy-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-ReleaseSigningPolicy.ps1'
-
 release-version-contract:
     pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-ReleaseVersion.ps1'
 
@@ -105,7 +102,6 @@ release-inventory-contract:
     pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-ReleaseInventory.ps1'
 
 release-contract:
-    just release-signing-policy-contract
     just release-version-contract
     just release-inventory-contract
 

@@ -1,36 +1,17 @@
-# Issue tracker: GitHub
+# WinMint issue workflow
 
-Issues are the work surface. Use the `gh` CLI inside the clone (`gh` infers the repo from `git remote`).
+Use GitHub Issues for scoped work. Prefer one issue per session. Apply `ready-for-agent` when starting implementation. Open PRs when the maintainer asks.
 
-## Conventions
+| Role | Tracker label |
+| --- | --- |
+| Needs triage | `needs-triage` |
+| Needs more information | `needs-info` |
+| Ready for an agent | `ready-for-agent` |
+| Requires a human | `ready-for-human` |
+| Declined | `wontfix` |
 
-- **Create**: `gh issue create --title "..." --body "..."` (heredoc for multi-line bodies)
-- **Read**: `gh issue view <number> --comments`
-- **List**: `gh issue list --state open --json number,title,body,labels,comments` (add `--label` / `--state` as needed)
-- **Comment**: `gh issue comment <number> --body "..."`
-- **Labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Close**: `gh issue close <number> --comment "..."`
+In skills, “publish to the issue tracker” means create an issue. “Fetch the relevant ticket” includes its comments.
 
-Labels in active use: `needs-triage` · `needs-info` · `ready-for-agent` · `ready-for-human` · `wontfix` · `wayfinder:*`.
+## Wayfinder
 
-## Pull requests
-
-**PRs as a request surface: no.** Solo maintainer — do not open PRs unless asked. When a skill says “triage PRs,” skip unless this flag is flipped to `yes`.
-
-GitHub shares one number space across issues and PRs: resolve `#n` with `gh pr view n` then fall back to `gh issue view n`.
-
-## Skill phrases
-
-- “publish to the issue tracker” → create a GitHub issue
-- “fetch the relevant ticket” → `gh issue view <number> --comments`
-
-## Wayfinding
-
-Used by `/wayfinder`. The **map** is one issue; **children** are tickets.
-
-- **Map**: issue labelled `wayfinder:map` (`gh issue create --label wayfinder:map`). Body holds Notes / Decisions-so-far / Fog.
-- **Child ticket**: GitHub sub-issue under the map when available; else task-list link in the map body plus `Part of #<map>` at the top of the child. Labels: `wayfinder:<type>` (`research` / `prototype` / `grilling` / `task`). Claimed tickets get an assignee.
-- **Blocking**: native issue dependencies when available (`gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`; database id from `gh api repos/<owner>/<repo>/issues/<n> --jq .id`, not `#number`). Else `Blocked by: #<n>` at the top of the child. Unblocked when every blocker is closed.
-- **Frontier**: open children of the map, drop those with an open blocker or an assignee; first in map order wins.
-- **Claim**: `gh issue edit <n> --add-assignee @me` (session’s first write).
-- **Resolve**: comment the answer, close the issue, append a context pointer to the map’s Decisions-so-far.
+A map is an issue labeled `wayfinder:map`. Link children as sub-issues with a `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling`, or `wayfinder:task` label. Use a task-list link and `Part of #<map>` when sub-issues are unavailable. Record blockers as native dependencies or `Blocked by: #<n>`. Claim the first open child in map order with no open blocker and no assignee. Record its outcome and link it back to the map.
