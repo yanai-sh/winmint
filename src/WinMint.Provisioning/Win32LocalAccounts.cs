@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.Principal;
+using System.Text;
+using System.Xml.Linq;
 
 using Microsoft.Win32;
 
@@ -18,7 +21,7 @@ public sealed class Win32LocalAccounts : ILocalAccounts
     private const uint NerrUserNotFound = 2221;
     private const string DeferredTaskName = @"WinMint\RemoveOobeTempUser";
 
-    public void TryDeleteLocalUserAndProfile(string username)
+    public void TryDeleteLocalUserAndProfile(string username, string? deferUntilUserLogon = null)
     {
         if (string.IsNullOrWhiteSpace(username))
         {
@@ -26,20 +29,111 @@ public sealed class Win32LocalAccounts : ILocalAccounts
         }
 
         string trimmed = username.Trim();
-        string? sid = TryFindProfileSid(trimmed);
-        uint result = PInvoke.NetUserDel(null, trimmed);
-        if (result is not NerrSuccess and not NerrUserNotFound)
+        if (!IsOobeInProgress())
         {
-            // ponytail: still attempt profile + deferred; account may appear after OOBE
+            string? sid = TryFindProfileSid(trimmed);
+            uint result = PInvoke.NetUserDel(null, trimmed);
+            if (result is not NerrSuccess and not NerrUserNotFound)
+            {
+                // ponytail: still attempt profile + deferred; account may appear after OOBE
+            }
+
+            if (sid is not null)
+            {
+                _ = PInvoke.DeleteProfile(sid, null, null);
+            }
+
+            TryDeleteProfileDirectory(trimmed);
         }
 
-        if (sid is not null)
+        EnsureDeferredSystemCleanup(trimmed, deferUntilUserLogon);
+    }
+
+    internal static string BuildDeferredCleanupTaskXml(string usernameToDelete, string triggerUsername)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(usernameToDelete);
+        ArgumentException.ThrowIfNullOrWhiteSpace(triggerUsername);
+
+        string target = usernameToDelete.Trim();
+        if (!target.All(static c => char.IsAsciiLetterOrDigit(c)))
         {
-            _ = PInvoke.DeleteProfile(sid, null, null);
+            throw new ArgumentException(
+                "Target username must contain only ASCII letters and digits.",
+                nameof(usernameToDelete));
         }
 
-        TryDeleteProfileDirectory(trimmed);
-        EnsureDeferredSystemCleanup(trimmed);
+        string trigger = triggerUsername.Trim();
+        if (string.Equals(trigger, target, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trigger, ProvisioningSession.ForbiddenAutologonUser, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "Trigger username must not match the deleted account or defaultuser0.",
+                nameof(triggerUsername));
+        }
+
+        string arguments =
+            $"/c net user {target} /delete "
+            + $"& if exist \"%SystemDrive%\\Users\\{target}\" rmdir /s /q \"%SystemDrive%\\Users\\{target}\" "
+            + $"& schtasks /Delete /TN \"{DeferredTaskName}\" /F";
+
+        XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        XDocument doc = new(
+            new XDeclaration("1.0", "utf-16", null),
+            new XElement(
+                ns + "Task",
+                new XAttribute("version", "1.2"),
+                new XElement(
+                    ns + "Triggers",
+                    new XElement(
+                        ns + "LogonTrigger",
+                        new XElement(ns + "Enabled", "true"),
+                        new XElement(ns + "UserId", trigger))),
+                new XElement(
+                    ns + "Principals",
+                    new XElement(
+                        ns + "Principal",
+                        new XAttribute("id", "Author"),
+                        new XElement(ns + "UserId", "S-1-5-18"),
+                        new XElement(ns + "RunLevel", "HighestAvailable"))),
+                new XElement(
+                    ns + "Settings",
+                    new XElement(ns + "MultipleInstancesPolicy", "IgnoreNew"),
+                    new XElement(ns + "DisallowStartIfOnBatteries", "false"),
+                    new XElement(ns + "StopIfGoingOnBatteries", "false"),
+                    new XElement(ns + "AllowHardTerminate", "true"),
+                    new XElement(ns + "StartWhenAvailable", "false"),
+                    new XElement(ns + "RunOnlyIfNetworkAvailable", "false"),
+                    new XElement(ns + "AllowStartOnDemand", "true"),
+                    new XElement(ns + "Enabled", "true"),
+                    new XElement(ns + "Hidden", "true"),
+                    new XElement(ns + "RunOnlyIfIdle", "false"),
+                    new XElement(ns + "WakeToRun", "false"),
+                    new XElement(ns + "ExecutionTimeLimit", "PT5M"),
+                    new XElement(ns + "Priority", "7")),
+                new XElement(
+                    ns + "Actions",
+                    new XAttribute("Context", "Author"),
+                    new XElement(
+                        ns + "Exec",
+                        new XElement(ns + "Command", "cmd.exe"),
+                        new XElement(ns + "Arguments", arguments)))));
+
+        using StringWriter writer = new(CultureInfo.InvariantCulture);
+        doc.Save(writer);
+        return writer.ToString();
+    }
+
+    private static bool IsOobeInProgress()
+    {
+        try
+        {
+            using RegistryKey? setup = Registry.LocalMachine.OpenSubKey(@"SYSTEM\Setup");
+            return setup?.GetValue("OOBEInProgress") is int value && value != 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string? TryFindProfileSid(string username)
@@ -91,28 +185,39 @@ public sealed class Win32LocalAccounts : ILocalAccounts
     }
 
     /// <summary>
-    /// SetupComplete can run before OOBE finishes creating defaultuser0. ONLOGON/SYSTEM retries once.
+    /// SetupComplete can run while OOBE is still using defaultuser0. Register a SYSTEM logon task
+    /// scoped strictly to the configured non-OOBE user so it cannot fire mid-OOBE.
     /// </summary>
-    private static void EnsureDeferredSystemCleanup(string username)
+    private static void EnsureDeferredSystemCleanup(string username, string? deferUntilUserLogon)
     {
         if (!WindowsIdentity.GetCurrent().IsSystem)
         {
             return;
         }
 
-        // Literal OOBE name only from MachineSetup — no shell metacharacters.
-        if (!username.All(static c => char.IsAsciiLetterOrDigit(c)))
+        if (string.IsNullOrWhiteSpace(deferUntilUserLogon))
         {
             return;
         }
 
-        string tr =
-            $"cmd.exe /c net user {username} /delete "
-            + $"& if exist \"%SystemDrive%\\Users\\{username}\" rmdir /s /q \"%SystemDrive%\\Users\\{username}\" "
-            + $"& schtasks /Delete /TN \"{DeferredTaskName}\" /F";
+        string trimmedTrigger = deferUntilUserLogon.Trim();
+        // Literal OOBE name only from MachineSetup — no shell metacharacters, and never trigger on OOBE user.
+        if (!username.All(static c => char.IsAsciiLetterOrDigit(c))
+            || string.Equals(trimmedTrigger, username, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmedTrigger, ProvisioningSession.ForbiddenAutologonUser, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string tempXmlPath = Path.Combine(
+            Path.GetTempPath(),
+            $"winmint-remove-oobe-{Guid.NewGuid():N}.xml");
 
         try
         {
+            string xml = BuildDeferredCleanupTaskXml(username, trimmedTrigger);
+            File.WriteAllText(tempXmlPath, xml, Encoding.Unicode);
+
             string schtasks = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.System),
                 "schtasks.exe");
@@ -122,15 +227,9 @@ public sealed class Win32LocalAccounts : ILocalAccounts
                     "/Create",
                     "/TN",
                     DeferredTaskName,
-                    "/RU",
-                    "SYSTEM",
-                    "/RL",
-                    "HIGHEST",
-                    "/SC",
-                    "ONLOGON",
+                    "/XML",
+                    tempXmlPath,
                     "/F",
-                    "/TR",
-                    tr,
                 ],
                 silent: true,
                 timeout: TimeSpan.FromSeconds(15));
@@ -138,6 +237,20 @@ public sealed class Win32LocalAccounts : ILocalAccounts
         catch
         {
             // ponytail: immediate delete may still have worked
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempXmlPath))
+                {
+                    File.Delete(tempXmlPath);
+                }
+            }
+            catch
+            {
+                // ponytail: best-effort temp XML cleanup
+            }
         }
     }
 }

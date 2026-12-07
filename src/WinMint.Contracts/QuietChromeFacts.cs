@@ -2,7 +2,7 @@ namespace WinMint.Contracts;
 
 /// <summary>
 /// Always-on quiet / taskbar-chrome registry facts shared by offline ProductPosture stamp,
-/// FirstLogon Apply, and Smoke S4 acceptance (ADR-009). Phase tags: offline-safe vs live-only.
+/// FirstLogon Apply, and Smoke S4 acceptance (ADR-005). Phase tags: offline-safe vs live-only.
 /// </summary>
 public static class QuietChromeFacts
 {

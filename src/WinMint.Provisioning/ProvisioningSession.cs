@@ -13,6 +13,16 @@ public static partial class ProvisioningSession
     public const string DesktopAppInstallerFamilyName = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
 
     /// <summary>
+    /// Inbox framework package families registered best-effort alongside App Installer so WinGet sees
+    /// pre-staged newer versions instead of staging older community manifests that fail RegisterByPackageFullName.
+    /// </summary>
+    public static readonly IReadOnlyList<string> WingetFrameworkFamilyNames =
+    [
+        "Microsoft.UI.Xaml.2.8_8wekyb3d8bbwe",
+        "Microsoft.VCLibs.140.00_8wekyb3d8bbwe",
+    ];
+
+    /// <summary>
     /// Same boot, same checkpoint phase. The write that saved the phase counts as one.
     /// Two further starts still resume. The next opens the desktop.
     /// </summary>
@@ -568,7 +578,7 @@ public static partial class ProvisioningSession
         }
         catch (Exception)
         {
-            // ponytail: Explorer already held; residue erase is best-effort (ADR-008)
+            // ponytail: Explorer already held; residue erase is best-effort (ADR-004)
         }
     }
 
@@ -919,12 +929,14 @@ public static partial class ProvisioningSession
         }
 
         // OOBE often leaves defaultuser0 Enabled on the lock-screen picker; Unattend cannot prevent it.
-        // ponytail: best-effort delete (+ Win32 adapter may schedule ONLOGON retry if SetupComplete raced OOBE).
+        // ponytail: best-effort delete (+ Win32 adapter schedules user-scoped ONLOGON retry if SetupComplete raced OOBE).
         if (env.LocalAccounts is not null)
         {
             try
             {
-                env.LocalAccounts.TryDeleteLocalUserAndProfile(ForbiddenAutologonUser);
+                env.LocalAccounts.TryDeleteLocalUserAndProfile(
+                    ForbiddenAutologonUser,
+                    deferUntilUserLogon: username);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

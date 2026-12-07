@@ -111,6 +111,10 @@ internal static partial class ProvisioningJobRunner
 
     internal readonly record struct WingetListedPackage(string Id, string? OverrideArguments);
 
+    // WinGet returns UPDATE_NOT_APPLICABLE when a requested package is already current.
+    private static bool IsWingetInstallSuccess(int exitCode) =>
+        exitCode is 0 or unchecked((int)0x8A15002B);
+
     internal static bool IsCurrentProcessElevated()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -358,7 +362,7 @@ internal static partial class ProvisioningJobRunner
                 continue;
             }
 
-            if (started.ExitCode == 0)
+            if (IsWingetInstallSuccess(started.ExitCode))
             {
                 continue;
             }

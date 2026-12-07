@@ -6,7 +6,7 @@ namespace WinMint.Tests;
 
 /// <summary>
 /// GetUserDefaultLocaleName is a real kernel32 export (NativeMethods.txt).
-/// Do not Set-Culture from just check — user locale is process/host global.
+/// Do not call the locale setter from just check — user locale is host global.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
 public class Win32RegionLocaleTests

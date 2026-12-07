@@ -410,12 +410,15 @@ internal static class ProvisioningSessionTestFakes
 
         public bool EnsureDeprovisionedMarkResult { get; set; } = true;
 
+        public Func<string, Exception?>? OnRegisterFamily { get; set; }
+
         public Task RegisterPackageFamilyForCurrentUserAsync(
             string packageFamilyName,
             CancellationToken ct = default)
         {
             RegisteredFamilyNames.Add(packageFamilyName);
-            return Task.CompletedTask;
+            Exception? fault = OnRegisterFamily?.Invoke(packageFamilyName);
+            return fault is null ? Task.CompletedTask : Task.FromException(fault);
         }
 
         public void EnsureSystemFullControlOnWingetFrameworkPackages() => EnsureSystemFullControlCalls++;
@@ -582,12 +585,18 @@ internal static class ProvisioningSessionTestFakes
     {
         public List<string> Deleted { get; } = [];
 
-        public void TryDeleteLocalUserAndProfile(string username) => Deleted.Add(username);
+        public List<string?> DeferredTriggerUsers { get; } = [];
+
+        public void TryDeleteLocalUserAndProfile(string username, string? deferUntilUserLogon = null)
+        {
+            Deleted.Add(username);
+            DeferredTriggerUsers.Add(deferUntilUserLogon);
+        }
     }
 
     internal sealed class ThrowingLocalAccounts : ILocalAccounts
     {
-        public void TryDeleteLocalUserAndProfile(string username) =>
+        public void TryDeleteLocalUserAndProfile(string username, string? deferUntilUserLogon = null) =>
             throw new InvalidOperationException("simulated delete failure");
     }
 

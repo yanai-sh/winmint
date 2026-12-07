@@ -202,6 +202,83 @@ public class ShellTenureTests
         Assert.Equal(0, dismiss);
     }
 
+    [Fact]
+    public void TryAcquireSingleInstance_returns_null_when_already_held()
+    {
+        string mutexName = $@"Local\WinMint.Test.{Guid.NewGuid():N}";
+        using IDisposable? first = ShellTenureEntry.TryAcquireSingleInstance(mutexName);
+        Assert.NotNull(first);
+
+        IDisposable? second = null;
+        Thread contender = new(() => second = ShellTenureEntry.TryAcquireSingleInstance(mutexName));
+        contender.Start();
+        Assert.True(contender.Join(TimeSpan.FromSeconds(5)));
+
+        try
+        {
+            Assert.Null(second);
+        }
+        finally
+        {
+            second?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TryAcquireSingleInstance_succeeds_after_prior_lease_is_disposed()
+    {
+        string mutexName = $@"Local\WinMint.Test.{Guid.NewGuid():N}";
+        IDisposable? first = ShellTenureEntry.TryAcquireSingleInstance(mutexName);
+        Assert.NotNull(first);
+        first.Dispose();
+        first.Dispose();
+
+        bool acquired = false;
+        Thread next = new(() =>
+        {
+            using IDisposable? second = ShellTenureEntry.TryAcquireSingleInstance(mutexName);
+            acquired = second is not null;
+        });
+        next.Start();
+        Assert.True(next.Join(TimeSpan.FromSeconds(5)));
+        Assert.True(acquired);
+    }
+
+    [Fact]
+    public void TryAcquireSingleInstance_recovers_abandoned_mutex()
+    {
+        string mutexName = $@"Local\WinMint.Test.{Guid.NewGuid():N}";
+        using Mutex keeper = new(initiallyOwned: false, mutexName);
+
+        bool ownedByAbandoner = false;
+        Thread abandoner = new(() =>
+        {
+            using Mutex raw = new(initiallyOwned: false, mutexName);
+            ownedByAbandoner = raw.WaitOne(0);
+            // Intentionally exit without releasing to simulate an abrupt Supervisor crash.
+        });
+        abandoner.Start();
+        Assert.True(abandoner.Join(TimeSpan.FromSeconds(5)));
+        Assert.True(ownedByAbandoner);
+
+        using IDisposable? recovered = ShellTenureEntry.TryAcquireSingleInstance(mutexName);
+        Assert.NotNull(recovered);
+
+        IDisposable? contenderLease = null;
+        Thread contender = new(() => contenderLease = ShellTenureEntry.TryAcquireSingleInstance(mutexName));
+        contender.Start();
+        Assert.True(contender.Join(TimeSpan.FromSeconds(5)));
+
+        try
+        {
+            Assert.Null(contenderLease);
+        }
+        finally
+        {
+            contenderLease?.Dispose();
+        }
+    }
+
     private static ShellEnvironment Env(
         ISplashPresenter splash,
         IEvidenceSink evidence,

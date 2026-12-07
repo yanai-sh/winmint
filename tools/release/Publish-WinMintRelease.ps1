@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   Publish an unsigned WinMint toolkit staging tree. Does not Authenticode-sign and does not zip.
@@ -51,19 +51,23 @@ dotnet publish (Join-Path $repoRoot 'src\WinMint.Wizard\WinMint.Wizard.csproj') 
     -o $wizOut
 if ($LASTEXITCODE -ne 0) { throw "Wizard publish failed: $LASTEXITCODE" }
 
+$aotPublish = Join-Path $repoRoot 'tools\host\Invoke-WinMintAotPublish.ps1'
+
 Write-Host 'Publishing Provisioning Supervisor (AOT)…'
-dotnet publish (Join-Path $repoRoot 'src\WinMint.Provisioning\WinMint.Provisioning.csproj') `
-    -c $Configuration -r $Runtime `
-    @publishProps `
-    -o $provOut
-if ($LASTEXITCODE -ne 0) { throw "Provisioning publish failed: $LASTEXITCODE" }
+& $aotPublish `
+    -Project (Join-Path $repoRoot 'src\WinMint.Provisioning\WinMint.Provisioning.csproj') `
+    -OutputDirectory $provOut `
+    -Runtime $Runtime `
+    -Configuration $Configuration `
+    -AdditionalArgs $publishProps
 
 Write-Host 'Publishing WinPE apply helper (AOT WinExe)…'
-dotnet publish (Join-Path $repoRoot 'src\WinMint.WinPeApply\WinMint.WinPeApply.csproj') `
-    -c $Configuration -r $Runtime `
-    @publishProps `
-    -o $winPeOut
-if ($LASTEXITCODE -ne 0) { throw "WinPeApply publish failed: $LASTEXITCODE" }
+& $aotPublish `
+    -Project (Join-Path $repoRoot 'src\WinMint.WinPeApply\WinMint.WinPeApply.csproj') `
+    -OutputDirectory $winPeOut `
+    -Runtime $Runtime `
+    -Configuration $Configuration `
+    -AdditionalArgs $publishProps
 
 . (Join-Path $repoRoot 'tools\host\Write-WinMintSourceStamp.ps1')
 Write-WinMintSourceStamp -Exe (Join-Path $provOut 'WinMint.Provisioning.exe') -SourceRoots @(

@@ -163,7 +163,7 @@ public interface ISystemReboot
 /// </summary>
 public interface ILocalAccounts
 {
-    void TryDeleteLocalUserAndProfile(string username);
+    void TryDeleteLocalUserAndProfile(string username, string? deferUntilUserLogon = null);
 }
 
 public sealed record AppxPackageInfo(
@@ -229,7 +229,7 @@ public interface IWinlogonRegistry
 }
 
 /// <summary>
-/// Best-effort erase of branded WinMint payload after Shell Complete (ADR-008).
+/// Best-effort erase of branded WinMint payload after Shell Complete (ADR-004).
 /// </summary>
 public interface IResidueCleaner
 {

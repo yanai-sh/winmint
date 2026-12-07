@@ -11,6 +11,48 @@ namespace WinMint.Tests;
 /// <summary>Ticket 16 — winget job at S1 (Plan) + S3 (Run).</summary>
 public class WingetJobsTests
 {
+    [Theory]
+    [InlineData(ProvisionJobKind.WingetImport, -1978335189, true)]
+    [InlineData(ProvisionJobKind.Winget, -1978335189, true)]
+    [InlineData(ProvisionJobKind.WingetImport, 1603, false)]
+    [InlineData(ProvisionJobKind.Winget, 1603, false)]
+    public async Task Strict_winget_resume_continues_only_for_no_applicable_upgrade(
+        ProvisionJobKind kind, int installedPackageExitCode, bool shouldContinue)
+    {
+        // Real retry returned APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE for installed MinGit.
+        string dir = Directory.CreateTempSubdirectory("winmint-winget-resume-").FullName;
+        string importPath = Path.Combine(dir, "winget-import.json");
+        try
+        {
+            File.WriteAllText(importPath,
+                """{"Sources":[{"Packages":[{"PackageIdentifier":"Git.MinGit"},{"PackageIdentifier":"Microsoft.PowerShell"}]}]}""");
+            RecordingProcessHost processes = new()
+            {
+                OnRun = (_, args) => new ProcessStartResult(args[2] == "Git.MinGit" ? installedPackageExitCode : 0),
+            };
+            RecordingEvidenceSink evidence = new();
+            RecordingAppx appx = new() { WingetPath = @"C:\Tools\winget.exe" };
+            ProvisionJob[] jobs = kind == ProvisionJobKind.WingetImport
+                ? [new("winget.import", kind)]
+                : [new("winget.Git.MinGit", kind, PackageId: "Git.MinGit"),
+                   new("winget.Microsoft.PowerShell", kind, PackageId: "Microsoft.PowerShell")];
+
+            SessionResult result = await ProvisioningSession.RunShellAsync(
+                BundleFastSettle(jobs) with { PackageStrict = true },
+                Env(processes, evidence, appx: appx) with { GuestWingetImportPath = importPath },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(shouldContinue ? SessionOutcome.Complete : SessionOutcome.Failed, result.Outcome);
+            string[] expectedIds = shouldContinue ? ["Git.MinGit", "Microsoft.PowerShell"] : ["Git.MinGit"];
+            Assert.Equal(expectedIds, processes.Starts.Select(start => start.Arguments[2]));
+            Assert.Equal(result.Outcome.ToString(), evidence.Documents[^1].Outcome);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public void Plan_emits_winget_jobs_from_packages_winget()
     {
@@ -500,6 +542,77 @@ public class WingetJobsTests
         Assert.Equal(SessionOutcome.Failed, result.Outcome);
         Assert.Equal("jobs.package.timeout", result.FinalStatus.Code);
         Assert.Single(processes.Starts);
+    }
+
+    [Theory]
+    [InlineData(ProvisionJobKind.WingetImport)]
+    [InlineData(ProvisionJobKind.Winget)]
+    public async Task Shell_winget_registers_inbox_frameworks_best_effort_before_spawn(ProvisionJobKind kind)
+    {
+        // Real Win11 26300 ARM64 FirstLogon failed Microsoft.WindowsTerminal (0x8A150110 / 0x80070002):
+        // Microsoft.UI.Xaml.2.8 was staged at a higher version than winget's manifest but unregistered for the user.
+        string dir = Directory.CreateTempSubdirectory("winmint-winget-frameworks-").FullName;
+        string importPath = Path.Combine(dir, "winget-import.json");
+        try
+        {
+            File.WriteAllText(importPath,
+                """{"Sources":[{"Packages":[{"PackageIdentifier":"Microsoft.WindowsTerminal"}]}]}""");
+            RecordingProcessHost processes = new();
+            RecordingEvidenceSink evidence = new();
+            RecordingAppx appx = new()
+            {
+                WingetPath = @"C:\Tools\winget.exe",
+                OnRegisterFamily = family =>
+                    string.Equals(family, "Microsoft.VCLibs.140.00_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase)
+                        ? new InvalidOperationException("Not staged on this image.")
+                        : null,
+            };
+            ProvisionJob[] jobs = kind == ProvisionJobKind.WingetImport
+                ? [new("winget.import", kind)]
+                : [new("winget.Microsoft.WindowsTerminal", kind, PackageId: "Microsoft.WindowsTerminal")];
+
+            SessionResult result = await ProvisioningSession.RunShellAsync(
+                BundleFastSettle(jobs) with { PackageStrict = true },
+                Env(processes, evidence, appx: appx) with { GuestWingetImportPath = importPath },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(SessionOutcome.Complete, result.Outcome);
+            Assert.Contains(ProvisioningSession.DesktopAppInstallerFamilyName, appx.RegisteredFamilyNames);
+            Assert.Contains("Microsoft.UI.Xaml.2.8_8wekyb3d8bbwe", appx.RegisteredFamilyNames);
+            Assert.Contains("Microsoft.VCLibs.140.00_8wekyb3d8bbwe", appx.RegisteredFamilyNames);
+            Assert.Single(processes.Starts);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Shell_winget_still_fails_closed_when_app_installer_register_fails()
+    {
+        RecordingProcessHost processes = new();
+        RecordingEvidenceSink evidence = new();
+        RecordingAppx appx = new()
+        {
+            WingetPath = @"C:\Tools\winget.exe",
+            OnRegisterFamily = family =>
+                string.Equals(family, ProvisioningSession.DesktopAppInstallerFamilyName, StringComparison.OrdinalIgnoreCase)
+                    ? new InvalidOperationException("App Installer registration failed.")
+                    : null,
+        };
+
+        SessionResult result = await ProvisioningSession.RunShellAsync(
+            BundleFastSettle([new("winget.Microsoft.WindowsTerminal", ProvisionJobKind.Winget, PackageId: "Microsoft.WindowsTerminal")]) with
+            {
+                PackageStrict = true,
+            },
+            Env(processes, evidence, appx: appx),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(SessionOutcome.Failed, result.Outcome);
+        Assert.Equal("jobs.winget.registerFailed", result.FinalStatus.Code);
+        Assert.Empty(processes.Starts);
     }
 
     [Fact]

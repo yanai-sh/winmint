@@ -169,7 +169,7 @@ public static class ProvisionJobKindWire
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown ProvisionJobKind."),
     };
 
-    /// <summary>Product-constant FirstLogon jobs (ADR-009) — PlanDiff "always" vs authored packages.</summary>
+    /// <summary>Product-constant FirstLogon jobs (ADR-005) — PlanDiff "always" vs authored packages.</summary>
     public static bool IsAlwaysOn(ProvisionJobKind kind) =>
         kind is ProvisionJobKind.OneDriveUninstall
             or ProvisionJobKind.ReservedStorageDisable

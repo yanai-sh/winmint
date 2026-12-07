@@ -466,7 +466,7 @@ public static partial class BuildPlan
                 new Failure("policies.dohProvider.unsupported", dohPlanError!));
         }
 
-        // Product-constant FirstLogon jobs (ADR-009) + debloat safety net when remove-list non-empty.
+        // Product-constant FirstLogon jobs (ADR-005) + debloat safety net when remove-list non-empty.
         // smoke.stub.* only when RunOptions.IncludeSmokeStubs (Smoke/acceptance harness).
         List<ProvisionJob> jobList = [];
         if (options.IncludeSmokeStubs)

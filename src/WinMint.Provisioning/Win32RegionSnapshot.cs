@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security;
+using System.Xml.Linq;
 
 using Microsoft.Win32;
 
@@ -76,51 +77,66 @@ public sealed class Win32RegionSnapshot : IRegionSnapshot
     }
 
     /// <summary>
-    /// There is no <c>SetUserDefaultLocaleName</c> export (only Get*). Inbox
-    /// <c>Set-Culture</c> (Windows PowerShell International module) is the supported setter —
-    /// same role as <c>tzutil</c> for time zones. Not guest pwsh Core.
+    /// Uses the inbox regional settings importer for the current user only.
+    /// System and default-user settings are not copied.
     /// </summary>
     public static void SetUserLocaleName(string localeName)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(localeName);
         CultureInfo culture = CultureInfo.GetCultureInfo(localeName);
-        string powershell = Path.Combine(
+        string control = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.System),
-            @"WindowsPowerShell\v1.0\powershell.exe");
-        if (!File.Exists(powershell))
+            "control.exe");
+        if (!File.Exists(control))
         {
-            throw new InvalidOperationException($"Windows PowerShell missing: {powershell}");
+            throw new InvalidOperationException($"Windows regional settings tool missing: {control}");
         }
 
-        // Escape single quotes for -Command '…'
-        // Sync Process.Run: IRegionSnapshot.Apply is sync (settle fail-open); cancel between probes only.
-        string escaped = culture.Name.Replace("'", "''", StringComparison.Ordinal);
-        ProcessExitStatus status = Process.Run(
-            powershell,
-            [
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                $"Set-Culture -CultureInfo '{escaped}'",
-            ],
-            silent: true,
-            timeout: TimeSpan.FromSeconds(60));
-
-        if (status.Canceled)
+        string settingsPath = Path.GetTempFileName();
+        try
         {
-            throw new InvalidOperationException($"Set-Culture '{culture.Name}' timed out.");
+            // Microsoft KB2764405: Current user, with no system/default-user copy flags.
+            XNamespace gs = "urn:longhornGlobalizationUnattend";
+            XElement settings = new(gs + "GlobalizationServices",
+                new XAttribute(XNamespace.Xmlns + "gs", gs.NamespaceName),
+                new XElement(gs + "UserList",
+                    new XElement(gs + "User", new XAttribute("UserID", "Current"))),
+                new XElement(gs + "UserLocale",
+                    new XElement(gs + "Locale",
+                        new XAttribute("Name", culture.Name),
+                        new XAttribute("SetAsCurrent", true),
+                        new XAttribute("ResetAllSettings", false))));
+            File.WriteAllText(settingsPath, settings.ToString(SaveOptions.DisableFormatting));
+
+            // Sync Apply contract: bounded process wait; cancellation is checked between settle probes.
+            ProcessExitStatus status = Process.Run(
+                new ProcessStartInfo(control)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    Arguments = $"intl.cpl,,/f:\"{settingsPath}\"",
+                },
+                timeout: TimeSpan.FromSeconds(60));
+            if (status.Canceled)
+            {
+                throw new InvalidOperationException($"Apply user locale '{culture.Name}' timed out.");
+            }
+
+            // control.exe can exit 1 after a successful import; native NLS readback is authoritative.
+            string? read = GetUserDefaultLocaleName();
+            if (!string.Equals(read, culture.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"User locale apply verify failed after importer exit {status.ExitCode}: expected '{culture.Name}', GetUserDefaultLocaleName returned '{read}'.");
+            }
         }
-
-        if (status.ExitCode != 0)
+        finally
         {
-            throw new InvalidOperationException(
-                $"Set-Culture '{culture.Name}' exited {status.ExitCode}.");
-        }
-
-        string? read = GetUserDefaultLocaleName();
-        if (!string.Equals(read, culture.Name, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"User locale apply verify failed: Set-Culture '{culture.Name}', GetUserDefaultLocaleName returned '{read}'.");
+            try { File.Delete(settingsPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Temporary XML contains only the requested locale; cleanup must not mask the apply result.
+            }
         }
     }
 
@@ -158,7 +174,7 @@ public sealed class Win32RegionSnapshot : IRegionSnapshot
     private static bool TrySetTimeZone(string timeZoneId)
     {
         // ponytail: TZUtil is the supported user-mode setter; P/Invoke DYNAMIC_TIME_ZONE is larger.
-        // Sync Process.Run: same sync Apply contract as Set-Culture (see SetUserLocaleName).
+        // Sync Process.Run: same bounded Apply contract as SetUserLocaleName.
         string tzutil = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.System),
             "tzutil.exe");

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Xml.Linq;
 
 using WinMint.Contracts;
 using WinMint.Provisioning;
@@ -189,6 +190,68 @@ public class MachineSetupTests
 
         Assert.Equal(SessionOutcome.Complete, result.Outcome);
         Assert.Equal([ProvisioningSession.ForbiddenAutologonUser], accounts.Deleted);
+        Assert.Equal(["winmint"], accounts.DeferredTriggerUsers);
+        Assert.DoesNotContain(ProvisioningSession.ForbiddenAutologonUser, accounts.DeferredTriggerUsers);
+    }
+
+    [Fact]
+    public void Win32LocalAccounts_deferred_task_xml_scopes_logon_trigger_to_configured_user()
+    {
+        string xml = Win32LocalAccounts.BuildDeferredCleanupTaskXml(
+            ProvisioningSession.ForbiddenAutologonUser,
+            "winmint");
+
+        XDocument doc = XDocument.Parse(xml);
+        XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+        XElement task = Assert.IsType<XElement>(doc.Root);
+        Assert.Equal(ns + "Task", task.Name);
+        Assert.Equal("1.2", (string?)task.Attribute("version"));
+
+        XElement? logonTrigger = task.Element(ns + "Triggers")?.Element(ns + "LogonTrigger");
+        Assert.NotNull(logonTrigger);
+        Assert.Equal("true", logonTrigger.Element(ns + "Enabled")?.Value);
+        Assert.Equal("winmint", logonTrigger.Element(ns + "UserId")?.Value);
+
+        XElement? principal = task.Element(ns + "Principals")?.Element(ns + "Principal");
+        Assert.NotNull(principal);
+        Assert.Equal("S-1-5-18", principal.Element(ns + "UserId")?.Value);
+        Assert.Equal("HighestAvailable", principal.Element(ns + "RunLevel")?.Value);
+
+        XElement? exec = task.Element(ns + "Actions")?.Element(ns + "Exec");
+        Assert.NotNull(exec);
+        Assert.Equal("cmd.exe", exec.Element(ns + "Command")?.Value);
+        string? arguments = exec.Element(ns + "Arguments")?.Value;
+        Assert.NotNull(arguments);
+        Assert.Contains("net user defaultuser0 /delete", arguments, StringComparison.Ordinal);
+        Assert.Contains(@"WinMint\RemoveOobeTempUser", arguments, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Win32LocalAccounts_deferred_task_xml_rejects_triggering_on_deleted_user()
+    {
+        _ = Assert.Throws<ArgumentException>(() =>
+            Win32LocalAccounts.BuildDeferredCleanupTaskXml(
+                ProvisioningSession.ForbiddenAutologonUser,
+                ProvisioningSession.ForbiddenAutologonUser));
+        _ = Assert.Throws<ArgumentException>(() =>
+            Win32LocalAccounts.BuildDeferredCleanupTaskXml(
+                ProvisioningSession.ForbiddenAutologonUser,
+                "DEFAULTUSER0"));
+    }
+
+    [Theory]
+    [InlineData("", "winmint")]
+    [InlineData("   ", "winmint")]
+    [InlineData("defaultuser0&whoami", "winmint")]
+    [InlineData("defaultuser0", "")]
+    [InlineData("defaultuser0", "   ")]
+    public void Win32LocalAccounts_deferred_task_xml_rejects_invalid_usernames(
+        string usernameToDelete,
+        string triggerUsername)
+    {
+        _ = Assert.Throws<ArgumentException>(() =>
+            Win32LocalAccounts.BuildDeferredCleanupTaskXml(usernameToDelete, triggerUsername));
     }
 
     [Fact]

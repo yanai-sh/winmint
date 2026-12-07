@@ -72,8 +72,9 @@ if ($proofCreated -lt 0 -or $transcript -le $proofCreated -or $commitRead -le $t
 $publishPatterns = @(
     'src\\WinMint\.Cli\\WinMint\.Cli\.csproj.*?-r \$Runtime --self-contained true',
     'src\\WinMint\.Wizard\\WinMint\.Wizard\.csproj.*?-r \$Runtime --self-contained true',
-    'src\\WinMint\.Provisioning\\WinMint\.Provisioning\.csproj.*?-c \$Configuration.*?-r \$Runtime',
-    'src\\WinMint\.WinPeApply\\WinMint\.WinPeApply\.csproj.*?-c \$Configuration.*?-r \$Runtime'
+    'tools\\host\\Invoke-WinMintAotPublish\.ps1',
+    'src\\WinMint\.Provisioning\\WinMint\.Provisioning\.csproj.*?-Runtime \$Runtime.*?-Configuration \$Configuration',
+    'src\\WinMint\.WinPeApply\\WinMint\.WinPeApply\.csproj.*?-Runtime \$Runtime.*?-Configuration \$Configuration'
 )
 foreach ($pattern in $publishPatterns) {
     if ($publisher -notmatch "(?s)$pattern") { throw "release publisher missing exact surface: $pattern" }
@@ -89,8 +90,8 @@ foreach ($project in @('WinMint.Cli', 'WinMint.Wizard')) {
 }
 Assert-Contains $provisioning '<PublishAot Condition="''$(Configuration)'' == ''Release''">true</PublishAot>' 'Provisioning Release NativeAOT'
 Assert-Contains $winPeApply '<PublishAot Condition="''$(Configuration)'' == ''Release''">true</PublishAot>' 'WinPeApply Release NativeAOT'
-if ($publisher -notmatch '(?s)WinMint\.Provisioning\.csproj.*?-c \$Configuration' -or
-    $publisher -notmatch '(?s)WinMint\.WinPeApply\.csproj.*?-c \$Configuration') {
+if ($publisher -notmatch '(?s)WinMint\.Provisioning\.csproj.*?-Configuration \$Configuration' -or
+    $publisher -notmatch '(?s)WinMint\.WinPeApply\.csproj.*?-Configuration \$Configuration') {
     throw 'AOT publish commands missing Release configuration'
 }
 Assert-Contains $candidateScript '$originalTagCommit' 'preserve existing candidate tag target'

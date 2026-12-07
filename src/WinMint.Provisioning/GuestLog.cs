@@ -60,4 +60,7 @@ internal static partial class GuestLog
 
     [LoggerMessage(EventId = 20, Level = LogLevel.Warning, Message = "reservedStorage.disable: {Message} (fail-open)")]
     public static partial void ReservedStorageDismFailed(ILogger logger, string message);
+
+    [LoggerMessage(EventId = 21, Level = LogLevel.Information, Message = "shell.tenure: another instance holds {MutexName}; exiting cleanly")]
+    public static partial void ShellTenureDuplicateSkip(ILogger logger, string mutexName);
 }

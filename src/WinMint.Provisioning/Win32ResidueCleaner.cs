@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace WinMint.Provisioning;
 
-/// <summary>Best-effort guest self-erase after Shell Complete (ADR-008).</summary>
+/// <summary>Best-effort guest self-erase after Shell Complete (ADR-004).</summary>
 public sealed class Win32ResidueCleaner : IResidueCleaner
 {
     private readonly Action _clearAutoLogon;

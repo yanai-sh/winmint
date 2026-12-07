@@ -67,6 +67,13 @@ internal static class Program
         string programData = ProgramDataRoot();
         Directory.CreateDirectory(programData);
         GuestFileLogger log = new(Path.Combine(programData, "shell.log"));
+        using IDisposable? singleInstance = ShellTenureEntry.TryAcquireSingleInstance();
+        if (singleInstance is null)
+        {
+            GuestLog.ShellTenureDuplicateSkip(log, ShellTenureEntry.SingleInstanceMutexName);
+            return 0;
+        }
+
         string evidenceDir = Path.Combine(programData, "evidence");
 
         GdiSplashPresenter? splash = null;

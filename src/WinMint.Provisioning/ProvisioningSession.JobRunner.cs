@@ -186,6 +186,20 @@ internal static partial class ProvisioningJobRunner
                             continue;
                         }
 
+                        foreach (string frameworkFamily in ProvisioningSession.WingetFrameworkFamilyNames)
+                        {
+                            try
+                            {
+                                await env.Guest.Appx.RegisterPackageFamilyForCurrentUserAsync(frameworkFamily, ct)
+                                    .ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                // Best-effort: older images may not stage every framework; winget installs it if absent.
+                                _ = ex;
+                            }
+                        }
+
                         string? resolvedWinget = env.Guest.Appx.TryResolveWingetExecutablePath();
                         if (string.IsNullOrWhiteSpace(resolvedWinget))
                         {
@@ -517,7 +531,8 @@ internal static partial class ProvisioningJobRunner
                 continue;
             }
 
-            if (started.ExitCode != 0)
+            if (started.ExitCode != 0
+                && (job.Kind != ProvisionJobKind.Winget || !IsWingetInstallSuccess(started.ExitCode)))
             {
                 // Microsoft Dev Config: ERROR_SUCCESS_REBOOT_REQUIRED (3010) / ERROR_SUCCESS_REBOOT_INITIATED (1641).
                 if (job.Kind is ProvisionJobKind.Wsl

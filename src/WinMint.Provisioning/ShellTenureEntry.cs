@@ -15,6 +15,42 @@ public enum TenureExit
 
 public static class ShellTenureEntry
 {
+    public const string SingleInstanceMutexName = @"Local\WinMint.Provisioning.ShellTenure";
+
+    /// <summary>
+    /// Acquires the per-session single-instance Shell tenure mutex without blocking.
+    /// Returns <see langword="null"/> when another Supervisor instance already holds it.
+    /// </summary>
+    public static IDisposable? TryAcquireSingleInstance(string mutexName = SingleInstanceMutexName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mutexName);
+
+        Mutex mutex = new(initiallyOwned: false, mutexName);
+        bool acquired;
+        try
+        {
+            acquired = mutex.WaitOne(0);
+        }
+        catch (AbandonedMutexException)
+        {
+            // A prior Supervisor exited abruptly without releasing; this thread now owns the mutex.
+            acquired = true;
+        }
+        catch
+        {
+            mutex.Dispose();
+            throw;
+        }
+
+        if (!acquired)
+        {
+            mutex.Dispose();
+            return null;
+        }
+
+        return new MutexLease(mutex);
+    }
+
     public static TenureExit FromSession(SessionOutcome outcome) => outcome switch
     {
         SessionOutcome.Complete => TenureExit.Complete,
@@ -121,6 +157,33 @@ public static class ShellTenureEntry
         catch (Exception)
         {
             // ponytail: unlock already durable; overlay teardown is best-effort
+        }
+    }
+
+    private sealed class MutexLease(Mutex mutex) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                mutex.ReleaseMutex();
+            }
+            catch (ApplicationException)
+            {
+                // Async continuations in RunShellAsync can resume on a ThreadPool thread
+                // that does not own the mutex; closing the handle and exiting still frees it.
+            }
+            finally
+            {
+                mutex.Dispose();
+            }
         }
     }
 }
