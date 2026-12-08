@@ -139,7 +139,9 @@ internal static class Program
         {
             if (OperatingSystem.IsWindows())
             {
-                return ShellTenureEntry.Apply(Winlogon(), TenureExit.FailOpen);
+                int exitCode = ShellTenureEntry.Apply(Winlogon(), TenureExit.FailOpen);
+                Win32ExplorerProcess.TryStartIfMissing();
+                return exitCode;
             }
         }
         catch (Exception ex)

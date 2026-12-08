@@ -92,24 +92,29 @@ public sealed class Win32RegionSnapshot : IRegionSnapshot
             throw new InvalidOperationException($"Windows regional settings tool missing: {control}");
         }
 
-        string settingsPath = Path.GetTempFileName();
+        string settingsPath = Path.Combine(
+            Path.GetTempPath(),
+            $"winmint-locale-{Guid.NewGuid():N}.xml");
         try
         {
             // Microsoft KB2764405: Current user, with no system/default-user copy flags.
             XNamespace gs = "urn:longhornGlobalizationUnattend";
-            XElement settings = new(gs + "GlobalizationServices",
-                new XAttribute(XNamespace.Xmlns + "gs", gs.NamespaceName),
-                new XElement(gs + "UserList",
-                    new XElement(gs + "User", new XAttribute("UserID", "Current"))),
-                new XElement(gs + "UserLocale",
-                    new XElement(gs + "Locale",
-                        new XAttribute("Name", culture.Name),
-                        new XAttribute("SetAsCurrent", true),
-                        new XAttribute("ResetAllSettings", false))));
-            File.WriteAllText(settingsPath, settings.ToString(SaveOptions.DisableFormatting));
+            XDocument doc = new(
+                new XDeclaration("1.0", "utf-8", null),
+                new XElement(gs + "GlobalizationServices",
+                    new XAttribute(XNamespace.Xmlns + "gs", gs.NamespaceName),
+                    new XElement(gs + "UserList",
+                        new XElement(gs + "User", new XAttribute("UserID", "Current"))),
+                    new XElement(gs + "UserLocale",
+                        new XElement(gs + "Locale",
+                            new XAttribute("Name", culture.Name),
+                            new XAttribute("SetAsCurrent", true),
+                            new XAttribute("ResetAllSettings", false)))));
+            File.WriteAllText(
+                settingsPath,
+                doc.Declaration + Environment.NewLine + doc.Root!.ToString(SaveOptions.DisableFormatting));
 
-            // Sync Apply contract: bounded process wait; cancellation is checked between settle probes.
-            ProcessExitStatus status = Process.Run(
+            ProcessExitStatus InvokeImporter() => Process.Run(
                 new ProcessStartInfo(control)
                 {
                     UseShellExecute = false,
@@ -117,14 +122,26 @@ public sealed class Win32RegionSnapshot : IRegionSnapshot
                     Arguments = $"intl.cpl,,/f:\"{settingsPath}\"",
                 },
                 timeout: TimeSpan.FromSeconds(60));
+
+            // Sync Apply contract: control.exe is an async stub that spawns rundll32/intl.cpl
+            // and can exit 1 immediately while the worker is still starting on cold FirstLogon.
+            // Keep settingsPath alive on disk until native NLS readback confirms the new locale.
+            ProcessExitStatus status = InvokeImporter();
             if (status.Canceled)
             {
                 throw new InvalidOperationException($"Apply user locale '{culture.Name}' timed out.");
             }
 
-            // control.exe can exit 1 after a successful import; native NLS readback is authoritative.
-            string? read = GetUserDefaultLocaleName();
-            if (!string.Equals(read, culture.Name, StringComparison.OrdinalIgnoreCase))
+            (bool matched, string? read) = WaitForUserLocaleApplied(
+                culture.Name,
+                GetUserDefaultLocaleName,
+                timeout: TimeSpan.FromSeconds(60),
+                pollInterval: TimeSpan.FromMilliseconds(250),
+                wait: Thread.Sleep,
+                retryInvoke: () => status = InvokeImporter(),
+                retryAfter: TimeSpan.FromSeconds(30));
+
+            if (!matched)
             {
                 throw new InvalidOperationException(
                     $"User locale apply verify failed after importer exit {status.ExitCode}: expected '{culture.Name}', GetUserDefaultLocaleName returned '{read}'.");
@@ -137,6 +154,48 @@ public sealed class Win32RegionSnapshot : IRegionSnapshot
             {
                 // Temporary XML contains only the requested locale; cleanup must not mask the apply result.
             }
+        }
+    }
+
+    internal static (bool Matched, string? LastRead) WaitForUserLocaleApplied(
+        string expectedLocale,
+        Func<string?> readLocale,
+        TimeSpan timeout,
+        TimeSpan pollInterval,
+        Action<TimeSpan> wait,
+        Action? retryInvoke = null,
+        TimeSpan? retryAfter = null)
+    {
+        TimeSpan elapsed = TimeSpan.Zero;
+        bool retried = false;
+        while (true)
+        {
+            string? read = readLocale();
+            if (string.Equals(read, expectedLocale, StringComparison.OrdinalIgnoreCase))
+            {
+                return (true, read);
+            }
+
+            if (elapsed >= timeout)
+            {
+                return (false, read);
+            }
+
+            if (!retried && retryInvoke is not null && retryAfter is TimeSpan after && elapsed >= after)
+            {
+                retried = true;
+                retryInvoke();
+            }
+
+            TimeSpan step = pollInterval <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(50) : pollInterval;
+            TimeSpan remaining = timeout - elapsed;
+            if (step > remaining)
+            {
+                step = remaining;
+            }
+
+            wait(step);
+            elapsed += step;
         }
     }
 

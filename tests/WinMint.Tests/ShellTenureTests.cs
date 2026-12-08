@@ -279,6 +279,47 @@ public class ShellTenureTests
         }
     }
 
+    [Fact]
+    public async Task FailOpen_unlocks_and_starts_explorer_so_user_is_not_stranded()
+    {
+        FakeWinlogonRegistry winlogon = new() { Shell = SupervisorPath };
+        int explorerStarts = 0;
+        FakeGuestMachine guest = new()
+        {
+            Winlogon = winlogon,
+            Region = new ThrowingRegionSnapshot(),
+            TryStartExplorerIfMissingCallback = () => explorerStarts++,
+        };
+        ProvisioningBundle bundle = BundleFastSettle([]) with
+        {
+            DmaEnabled = true,
+            RequiresNetwork = false,
+            PackageStrict = false,
+        };
+        ShellEnvironment env = ProvisioningSessionTestFakes.Env(
+            guest,
+            new RecordingEvidenceSink(),
+            splash: new RecordingSplashPresenter());
+
+        SessionResult result = await ProvisioningSession.RunShellAsync(
+            bundle,
+            env,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(SessionOutcome.Failed, result.Outcome);
+        Assert.Equal("settle.applyFailed", result.FinalStatus.Code);
+        Assert.Equal(ProvisioningSession.ExplorerShell, winlogon.Shell);
+        Assert.Equal(1, explorerStarts);
+    }
+
+    private sealed class ThrowingRegionSnapshot : IRegionSnapshot
+    {
+        public void Apply(DmaSettleTarget target) =>
+            throw new InvalidOperationException("simulated locale failure");
+
+        public RegionState Read() => new("en-IE", 68, "Israel Standard Time", true);
+    }
+
     private static ShellEnvironment Env(
         ISplashPresenter splash,
         IEvidenceSink evidence,

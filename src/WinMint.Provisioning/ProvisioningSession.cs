@@ -688,10 +688,21 @@ public static partial class ProvisioningSession
         }
 
         // Unlock after evidence — custom Shell is medium-IL and may lack HKLM write.
-        _ = ShellTenureEntry.TryApplyLive(
+        bool unlocked = ShellTenureEntry.TryApplyLive(
             env.Guest.Winlogon,
             TenureExit.FailOpen,
             dismissOobe: env.Guest.TryDismissOobeOverlay);
+        if (unlocked)
+        {
+            try
+            {
+                env.Guest.TryStartExplorerIfMissing();
+            }
+            catch (Exception)
+            {
+                // ponytail: unlock already durable; fail-open explorer launch is best-effort
+            }
+        }
 
         return new SessionResult(SessionOutcome.Failed, status, emitted);
     }
