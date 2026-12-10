@@ -80,17 +80,36 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'Justfile') -Destination $StageRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot 'config') -Destination (Join-Path $StageRoot 'config') -Recurse
 Copy-Item -LiteralPath (Join-Path $repoRoot 'servicing') -Destination (Join-Path $StageRoot 'servicing') -Recurse
 Copy-Item -LiteralPath (Join-Path $repoRoot 'payload') -Destination (Join-Path $StageRoot 'payload') -Recurse
+Copy-Item -LiteralPath (Join-Path $repoRoot 'post-install') -Destination (Join-Path $StageRoot 'post-install') -Recurse
 Copy-Item -LiteralPath (Join-Path $repoRoot 'samples') -Destination (Join-Path $StageRoot 'samples') -Recurse
 New-Item -ItemType Directory -Force -Path (Join-Path $StageRoot 'tools\apply') | Out-Null
 Copy-Item -Path (Join-Path $repoRoot 'tools\apply\*.ps1') -Destination (Join-Path $StageRoot 'tools\apply')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\Resolve-OutputIso.ps1') `
-    -Destination (Join-Path $StageRoot 'tools\Resolve-OutputIso.ps1')
+foreach ($toolRootScript in @(
+        'Resolve-OutputIso.ps1',
+        'AcceptanceManifest.ps1'
+    )) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot (Join-Path 'tools' $toolRootScript)) `
+        -Destination (Join-Path $StageRoot (Join-Path 'tools' $toolRootScript))
+}
 New-Item -ItemType Directory -Force -Path (Join-Path $StageRoot 'tools\host') | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\host\Invoke-WinMintCli.ps1') `
-    -Destination (Join-Path $StageRoot 'tools\host\Invoke-WinMintCli.ps1')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\host\Invoke-PackagesCheck.ps1') `
-    -Destination (Join-Path $StageRoot 'tools\host\Invoke-PackagesCheck.ps1')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'tools\host\Invoke-WinMintWizard.ps1') `
-    -Destination (Join-Path $StageRoot 'tools\host\Invoke-WinMintWizard.ps1')
+foreach ($hostScript in @(
+        'Assert-DebloatDigestPins.ps1',
+        'Assert-ImageEvidenceCore.ps1',
+        'Get-WinMintDefaultWimIndex.ps1',
+        'Invoke-ArtifactHygiene.ps1',
+        'Invoke-PackagesCheck.ps1',
+        'Invoke-WinMintCli.ps1',
+        'Invoke-WinMintWizard.ps1',
+        'Resolve-WinMintPublishedBinary.ps1',
+        'WinMintHostConsole.ps1',
+        'WinMintPaths.ps1',
+        'Write-WinMintHostProgress.ps1',
+        'Write-WinMintSourceStamp.ps1'
+    )) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot (Join-Path 'tools\host' $hostScript)) `
+        -Destination (Join-Path $StageRoot (Join-Path 'tools\host' $hostScript))
+}
+
+& (Join-Path $PSScriptRoot 'Test-WinMintVersionMetadata.ps1') -StageRoot $StageRoot -Version $version
 
 Write-Host "Unsigned staging at $StageRoot (not Authenticode)"

@@ -4,164 +4,139 @@
       "displayName": "Cursor",
       "source": "winget",
       "id": "Anysphere.Cursor",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "vscode": {
       "displayName": "Visual Studio Code",
       "source": "winget",
       "id": "Microsoft.VisualStudioCode",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "zed": {
       "displayName": "Zed",
       "source": "winget",
       "id": "ZedIndustries.Zed",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "neovim": {
       "displayName": "Neovim",
       "source": "scoop",
       "id": "neovim",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "zen-browser": {
       "displayName": "Zen Browser",
       "source": "winget",
       "id": "Zen-Team.Zen-Browser",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "firefox-developer-edition": {
       "displayName": "Firefox Developer Edition",
       "source": "winget",
       "id": "Mozilla.Firefox.DeveloperEdition",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "brave": {
       "displayName": "Brave",
       "source": "winget",
       "id": "Brave.Brave",
-      "architectures": ["amd64", "arm64"]
-    },
-    "windhawk": {
-      "displayName": "Windhawk",
-      "source": "winget",
-      "id": "RamenSoftware.Windhawk",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "yasb": {
       "displayName": "YASB",
       "source": "winget",
       "id": "AmN.yasb",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "komorebi": {
       "displayName": "Komorebi",
       "source": "winget",
       "id": "LGUG2Z.komorebi",
-      "architectures": ["amd64", "arm64"]
-    },
-    "fancywm": {
-      "displayName": "FancyWM",
-      "source": "winget",
-      "id": "FancyWM.FancyWM",
-      "stub": true,
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "nilesoft": {
       "displayName": "Nilesoft Shell",
       "source": "winget",
       "id": "Nilesoft.Shell",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "whkd": {
       "displayName": "whkd",
       "source": "winget",
       "id": "LGUG2Z.whkd",
-      "architectures": ["amd64", "arm64"]
-    },
-    "jqlang.jq": {
-      "displayName": "jq",
-      "source": "winget",
-      "id": "jqlang.jq",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "git": {
       "displayName": "Git for Windows",
       "source": "winget",
       "id": "Git.Git",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "powershell": {
       "displayName": "PowerShell 7",
       "source": "winget",
       "id": "Microsoft.PowerShell",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "windows-terminal": {
       "displayName": "Windows Terminal",
       "source": "winget",
       "id": "Microsoft.WindowsTerminal",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "starship": {
       "displayName": "Starship",
       "source": "scoop",
       "id": "starship",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "fzf": {
       "displayName": "fzf",
       "source": "scoop",
       "id": "fzf",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "fd": {
       "displayName": "fd",
       "source": "scoop",
       "id": "fd",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "ripgrep": {
       "displayName": "ripgrep",
       "source": "scoop",
       "id": "ripgrep",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "bat": {
       "displayName": "bat",
       "source": "scoop",
       "id": "bat",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "coreutils": {
       "displayName": "Coreutils for Windows",
       "source": "winget",
       "id": "Microsoft.Coreutils",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "zoxide": {
       "displayName": "zoxide",
       "source": "scoop",
       "id": "zoxide",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "jq": {
       "displayName": "jq",
       "source": "scoop",
       "id": "jq",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "chezmoi": {
       "displayName": "chezmoi",
       "source": "scoop",
       "id": "chezmoi",
-      "architectures": ["amd64", "arm64"]
-    },
-    "curl": {
-      "displayName": "curl",
-      "source": "scoop",
-      "id": "curl",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     }
   },
   "wslDistros": {
@@ -169,13 +144,13 @@
       "displayName": "Ubuntu",
       "installKind": "store",
       "installId": "Ubuntu",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "FedoraLinux": {
       "displayName": "Fedora 44",
       "installKind": "store",
       "installId": "FedoraLinux-44",
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     },
     "archlinuxarm-wsl": {
       "displayName": "Arch",
@@ -193,10 +168,9 @@
       "installId": "NixOS",
       "repo": "nix-community/NixOS-WSL",
       "assets": {
-        "arm64": ["nixos.aarch64.wsl", "nixos.arm64.wsl", "nixos.wsl"],
-        "amd64": ["nixos.wsl", "nixos.x86_64.wsl", "nixos.amd64.wsl"]
+        "arm64": ["nixos.aarch64.wsl", "nixos.arm64.wsl", "nixos.wsl"]
       },
-      "architectures": ["amd64", "arm64"]
+      "architectures": ["arm64"]
     }
   }
 }

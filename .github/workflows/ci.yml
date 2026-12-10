@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, master, dev]
+    branches: [main, dev]
   pull_request:
 
 # Least privilege: gate only reads the tree.
@@ -18,18 +18,16 @@ jobs:
   check:
     # Primary host is Windows on ARM64 - gate there first.
     runs-on: windows-11-arm
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup .NET 11 (latest preview on channel)
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          dotnet-version: "11.0.x"
+      - name: Setup WinMint toolchain
+        uses: ./.github/actions/setup-winmint
 
       - name: Deterministic check gate
         shell: pwsh
-        run: pwsh -NoProfile -File tools/host/Invoke-CheckGate.ps1
+        run: '& ./tools/host/Invoke-CheckGate.ps1'
 
   candidate:
     # The publish does not read the gate's outputs. Run it beside the gate so the
@@ -41,14 +39,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup .NET 11 (latest preview on channel)
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          dotnet-version: "11.0.x"
+      - name: Setup WinMint toolchain
+        uses: ./.github/actions/setup-winmint
 
       - name: Publish unsigned candidate and inventory
         shell: pwsh
-        run: pwsh -NoProfile -File tools/ci/Publish-WinMintCandidate.ps1
+        run: '& ./tools/ci/Publish-WinMintCandidate.ps1'
 
       - name: Upload candidate proof
         if: always()

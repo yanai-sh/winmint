@@ -3,16 +3,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'tools\AcceptanceManifest.ps1')
 
-function Assert-Throws {
-    param([scriptblock] $Action, [string] $Message)
-    try { & $Action } catch { return }
-    throw $Message
-}
-
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ('winmint-acceptance-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$tmp = New-ContractTempDir -Prefix 'winmint-acceptance'
 try {
     $profile = Join-Path $tmp 'profile.json'
     $source = Join-Path $tmp 'source.iso'
@@ -36,43 +30,51 @@ try {
         throw 'green manifest did not bind profile/output bytes'
     }
 
-    Assert-Throws { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
+    $validSmokeSchemas = @(
+        'winmint.image.evidence/v1',
+        'winmint.provisioning.evidence/v1',
+        'winmint.smoke.acceptance/v1'
+    )
+    Assert-Throws -Action { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
             schemaVersion = 'winmint.acceptance.manifest/v1'; acceptanceKind = 'GateB'; outcome = 'green'
-            lane = 'Release'; sourceEvidenceSchemas = @('winmint.image.evidence/v1')
+            commitSha = ''; lane = 'Release'; sourceEvidenceSchemas = @('winmint.image.evidence/v1')
             artifactPaths = @('out.iso')
-        }) } 'malformed green record was accepted'
-    Assert-Throws { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
+        }) } -ExpectedPattern 'green manifest missing/invalid commitSha' -Case 'malformed green record was accepted'
+    Assert-Throws -Action { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
             schemaVersion = 'winmint.acceptance.manifest/v1'; acceptanceKind = 'Smoke'; outcome = 'green'
             commitSha = ('a' * 40); profileSha256 = ('b' * 64); outputIsoSha256 = ('c' * 64)
             sourceIso = @{ sha256 = ('d' * 64); length = 1 }; lane = 'Test'
-            sourceEvidenceSchemas = @('winmint.image.evidence/v1')
+            sourceEvidenceSchemas = $validSmokeSchemas
             artifactPaths = @('C:/secret/out.iso')
-        }) } 'absolute artifact path was accepted'
-    Assert-Throws { Normalize-WinMintArtifactPath 'C:drive-relative.json' } 'drive-relative artifact path was accepted'
-    Assert-Throws { Normalize-WinMintArtifactPath 'evidence/./result.json' } 'dot-segment artifact path was accepted'
-    Assert-Throws { Normalize-WinMintArtifactPath 'Evidence/PASSWORDS/result.json' } 'secret artifact path was accepted'
-    Assert-Throws { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
+        }) } -ExpectedPattern 'artifactPaths must be normalized relative paths' -Case 'absolute artifact path was accepted'
+    Assert-Throws -Action { Normalize-WinMintArtifactPath 'C:drive-relative.json' } `
+        -ExpectedPattern 'artifactPaths must be normalized relative paths' -Case 'drive-relative artifact path was accepted'
+    Assert-Throws -Action { Normalize-WinMintArtifactPath 'evidence/./result.json' } `
+        -ExpectedPattern 'artifactPaths must be normalized relative paths' -Case 'dot-segment artifact path was accepted'
+    Assert-Throws -Action { Normalize-WinMintArtifactPath 'Evidence/PASSWORDS/result.json' } `
+        -ExpectedPattern 'artifactPaths must not expose secrets' -Case 'secret artifact path was accepted'
+    Assert-Throws -Action { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
             schemaVersion = 'winmint.acceptance.manifest/v1'; acceptanceKind = 'Smoke'; outcome = 'green'
             commitSha = ('a' * 40); profileSha256 = ('b' * 64); outputIsoSha256 = ('c' * 64)
             sourceIso = @{ sha256 = ('d' * 64); length = 1 }; lane = 'Test'
-            sourceEvidenceSchemas = @('winmint.image.evidence/v1')
+            sourceEvidenceSchemas = $validSmokeSchemas
             artifactPaths = @('tests/fixtures/smoke-evidence/evidence.json')
-        }) } 'fixture-only green record was accepted'
-    Assert-Throws { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
+        }) } -ExpectedPattern 'fixture-only artifacts cannot support a green acceptance manifest' -Case 'fixture-only green record was accepted'
+    Assert-Throws -Action { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
             schemaVersion = 'winmint.acceptance.manifest/v1'; acceptanceKind = 'GateB'; outcome = 'green'
             commitSha = ('a' * 40); profileSha256 = ('b' * 64); outputIsoSha256 = ('c' * 64)
             sourceIso = @{ sha256 = ('d' * 64); length = 1 }; lane = 'Release'; packageStrict = $false
             sourceEvidenceSchemas = @('winmint.image.evidence/v1', 'winmint.apply.acceptance/v1')
             artifactPaths = @('evidence.json')
-        }) } 'non-strict Gate B record was accepted'
-    Assert-Throws { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
+        }) } -ExpectedPattern 'GateB green manifest must be package-strict' -Case 'non-strict Gate B record was accepted'
+    Assert-Throws -Action { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
             schemaVersion = 'winmint.acceptance.manifest/v1'; acceptanceKind = 'Primary'; outcome = 'green'
             commitSha = ('a' * 40); profileSha256 = ('b' * 64); outputIsoSha256 = ('c' * 64)
             sourceIso = @{ sha256 = ('d' * 64); length = 1 }; lane = 'Release'; packageStrict = $true
             sourceEvidenceSchemas = @('winmint.image.evidence/v1')
             artifactPaths = @('evidence.json')
-        }) } 'Primary record without FirstLogon evidence was accepted'
-    Assert-Throws { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
+        }) } -ExpectedPattern "Primary green manifest missing source evidence schema 'winmint\.provisioning\.evidence/v1'" -Case 'Primary record without FirstLogon evidence was accepted'
+    Assert-Throws -Action { Assert-WinMintAcceptanceManifest -Manifest ([pscustomobject]@{
             schemaVersion = 'winmint.acceptance.manifest/v1'; acceptanceKind = 'Smoke'; outcome = 'green'
             commitSha = ('a' * 40); profileSha256 = ('b' * 64); outputIsoSha256 = ('c' * 64)
             sourceIso = @{ sha256 = ('d' * 64); length = 1 }; lane = 'Release'
@@ -82,7 +84,7 @@ try {
                 'winmint.smoke.acceptance/v1'
             )
             artifactPaths = @('evidence.json')
-        }) } 'Release-lane Smoke record was accepted'
+        }) } -ExpectedPattern 'Smoke green manifest must use the Test lane' -Case 'Release-lane Smoke record was accepted'
 
     $smoke = Get-Content -LiteralPath (Join-Path $repo 'tools\vm\Invoke-Smoke.ps1') -Raw
     $hostApply = Get-Content -LiteralPath (Join-Path $repo 'tools\apply\Invoke-HostApply.ps1') -Raw

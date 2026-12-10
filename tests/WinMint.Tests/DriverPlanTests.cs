@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Issue 63 — Surface Catalog driver injection at S1 (BuildPlan).</summary>
-public class DriverPlanTests
+public sealed class DriverPlanTests
 {
     [Fact]
     public void Plan_absent_drivers_emits_no_InjectDrivers_stage()
@@ -102,7 +102,7 @@ public class DriverPlanTests
 
         Result<BuildArtifacts, Failure> result = BuildPlan.Plan(
             profile,
-            new RunOptions { ImageArchitecture = "amd64" });
+            new RunOptions { ImageArchitecture = "amd64", PackageCatalog = TestCatalogs.WithAmd64() });
 
         Assert.False(result.IsOk);
         Assert.Equal("drivers.architecture.mismatch", result.Error.Code);

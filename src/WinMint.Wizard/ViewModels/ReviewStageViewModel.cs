@@ -10,7 +10,7 @@ namespace WinMint.Wizard.ViewModels;
 
 internal interface IReviewStageHost
 {
-    Task ReplanAsync();
+    Task ReplanAsync(CancellationToken cancellationToken = default);
     Task SaveProfileAsync(CancellationToken cancellationToken);
     Task ExportStationPackAsync(CancellationToken cancellationToken);
     Task BuildAsync();
@@ -102,7 +102,8 @@ public sealed partial class ReviewStageViewModel : ObservableObject
     private bool CanPlan() => !Build.IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanPlan))]
-    private Task Replan() => _host?.ReplanAsync() ?? Task.CompletedTask;
+    private Task Replan(CancellationToken cancellationToken) =>
+        _host?.ReplanAsync(cancellationToken) ?? Task.CompletedTask;
 
     [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanPlan))]
     private Task SaveProfileAsync(CancellationToken cancellationToken) =>

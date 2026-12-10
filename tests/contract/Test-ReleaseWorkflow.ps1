@@ -51,7 +51,7 @@ Assert-Contains $upload 'runs-on: windows-11-arm' 'native ARM64 upload runner'
 Assert-Matches $gate 'permissions:\r?\n      contents: read' 'gate read permission'
 Assert-Matches $pack 'permissions:\r?\n      contents: read' 'pack read permission'
 Assert-Matches $upload 'permissions:\r?\n      contents: write' 'upload write permission'
-Assert-Contains $gate 'pwsh -NoProfile -File tools/host/Invoke-CheckGate.ps1' 'shared check gate invocation'
+Assert-Contains $gate '& ./tools/host/Invoke-CheckGate.ps1' 'shared check gate invocation'
 Assert-Contains $pack 'needs: gate' 'pack depends on gate'
 Assert-Contains $upload 'needs: pack' 'upload depends on pack'
 

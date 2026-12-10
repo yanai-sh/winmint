@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using System.Text;
 
 using Windows.Win32;
@@ -8,8 +9,8 @@ using Windows.Win32.Graphics.Gdi;
 namespace WinMint.WinPeApply;
 
 /// <summary>
-/// Solid-fill icon parsed from the embedded lockup <c>assets/brand/readme/dark.svg</c>.
-/// The splash paints that file through <see cref="BrandLockup"/>; this draws the icon when Direct2D cannot.
+/// Pure-GDI renderer for the WinMint brand mark parsed from embedded <c>assets/brand/readme/dark.svg</c>.
+/// Uses only WinPE-safe <c>gdi32.dll</c> path primitives (no Direct2D, Direct3D, or COM).
 /// </summary>
 internal static class BrandMark
 {
@@ -28,13 +29,32 @@ internal static class BrandMark
 
     internal static MarkPlacement Placement(int size)
     {
-        if (!TryBounds(Shapes, out float minX, out float minY, out float maxX, out float maxY))
+        float minX = float.PositiveInfinity;
+        float minY = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity;
+        float maxY = float.NegativeInfinity;
+        bool any = false;
+        foreach (MarkShape shape in Shapes)
         {
-            throw new InvalidOperationException("Brand mark has no extent.");
+            foreach (MarkFigure figure in shape.Figures)
+            {
+                Include(ref minX, ref minY, ref maxX, ref maxY, figure.StartX, figure.StartY);
+                any = true;
+                foreach (MarkSeg seg in figure.Segs)
+                {
+                    if (!seg.IsLine)
+                    {
+                        Include(ref minX, ref minY, ref maxX, ref maxY, seg.X1, seg.Y1);
+                        Include(ref minX, ref minY, ref maxX, ref maxY, seg.X2, seg.Y2);
+                    }
+
+                    Include(ref minX, ref minY, ref maxX, ref maxY, seg.X, seg.Y);
+                }
+            }
         }
 
         float span = MathF.Max(maxX - minX, maxY - minY);
-        if (span <= 0)
+        if (!any || span <= 0)
         {
             throw new InvalidOperationException("Brand mark has no extent.");
         }
@@ -52,11 +72,10 @@ internal static class BrandMark
 
     internal static MarkShape[] Parse(string svg)
     {
-        List<SolidPath> solids = [];
-        int i = 0;
-        while (true)
+        List<(uint Rgb, string Data, float StartX)> solids = [];
+        for (int pos = 0; ;)
         {
-            int at = svg.IndexOf("<path", i, StringComparison.Ordinal);
+            int at = svg.IndexOf("<path", pos, StringComparison.Ordinal);
             if (at < 0)
             {
                 break;
@@ -69,18 +88,18 @@ internal static class BrandMark
             }
 
             ReadOnlySpan<char> tag = svg.AsSpan(at, end - at);
-            i = end + 1;
-            if (!TryAttr(tag, "fill", out ReadOnlySpan<char> fill) || !TryAttr(tag, "d", out ReadOnlySpan<char> data))
+            pos = end + 1;
+            if (!TryAttr(tag, "fill", out ReadOnlySpan<char> fill)
+                || !TryAttr(tag, "d", out ReadOnlySpan<char> data)
+                || fill.Length != 7
+                || fill[0] != '#'
+                || !uint.TryParse(fill[1..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb)
+                || !TryStartX(data, out float startX))
             {
                 continue;
             }
 
-            if (!TryParseColor(fill, out uint rgb) || !TryStartPoint(data, out float startX, out _))
-            {
-                continue;
-            }
-
-            solids.Add(new SolidPath(rgb, new string(data), startX));
+            solids.Add((rgb, new string(data), startX));
         }
 
         if (solids.Count == 0)
@@ -88,40 +107,24 @@ internal static class BrandMark
             throw new InvalidOperationException("Brand lockup has no solid-fill paths.");
         }
 
-        float origin = float.PositiveInfinity;
-        foreach (SolidPath solid in solids)
-        {
-            if (solid.StartX < origin)
-            {
-                origin = solid.StartX;
-            }
-        }
-
+        float origin = solids.Min(static solid => solid.StartX);
         List<MarkShape> mark = [];
-        foreach (SolidPath solid in solids)
+        foreach ((uint rgb, string data, float startX) in solids)
         {
-            if (solid.StartX > (origin + IconClusterReach))
+            if (startX > (origin + IconClusterReach))
             {
                 continue;
             }
 
-            if (!TryParsePath(solid.Data, out MarkFigure[] figures, out string error))
-            {
-                throw new InvalidOperationException("Brand mark path could not be parsed: " + error);
-            }
-
-            mark.Add(new MarkShape(solid.Rgb, figures));
+            mark.Add(new MarkShape(rgb, ParsePath(data)));
         }
 
-        if (mark.Count == 0)
-        {
-            throw new InvalidOperationException("Brand lockup mark cluster is empty.");
-        }
-
-        return [.. mark];
+        return mark.Count > 0
+            ? [.. mark]
+            : throw new InvalidOperationException("Brand lockup mark cluster is empty.");
     }
 
-    /// <summary>Off-screen paint of the boot-splash mark. Pixels are COLORREF values, row-major.</summary>
+    /// <summary>Off-screen paint of the boot-splash mark for tests. Trimmed out of AOT builds.</summary>
     internal static uint[] Rasterize(int canvas, int markSize)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(canvas);
@@ -139,19 +142,19 @@ internal static class BrandMark
         try
         {
             mem = PInvoke.CreateCompatibleDC(screen);
-            if (mem.IsNull)
+            bmp = mem.IsNull ? default : PInvoke.CreateCompatibleBitmap(screen, canvas, canvas);
+            if (mem.IsNull || bmp.IsNull)
             {
-                throw new InvalidOperationException("CreateCompatibleDC failed.");
-            }
-
-            bmp = PInvoke.CreateCompatibleBitmap(screen, canvas, canvas);
-            if (bmp.IsNull)
-            {
-                throw new InvalidOperationException("CreateCompatibleBitmap failed.");
+                throw new InvalidOperationException("Off-screen GDI surface creation failed.");
             }
 
             previous = PInvoke.SelectObject(mem, bmp);
-            Fill(mem, canvas, new COLORREF(0));
+            HBRUSH black = PInvoke.CreateSolidBrush(new COLORREF(0));
+            HGDIOBJ prevBrush = PInvoke.SelectObject(mem, black);
+            _ = PInvoke.PatBlt(mem, 0, 0, canvas, canvas, ROP_CODE.PATCOPY);
+            _ = PInvoke.SelectObject(mem, prevBrush);
+            _ = PInvoke.DeleteObject(black);
+
             Draw(mem, canvas / 2, canvas / 2, markSize);
 
             uint[] pixels = new uint[canvas * canvas];
@@ -159,8 +162,7 @@ internal static class BrandMark
             {
                 for (int x = 0; x < canvas; x++)
                 {
-                    COLORREF pixel = PInvoke.GetPixel(mem, x, y);
-                    uint value = pixel.Value;
+                    uint value = PInvoke.GetPixel(mem, x, y).Value;
                     if (value == 0xFFFFFFFFu)
                     {
                         throw new InvalidOperationException($"GetPixel failed at {x},{y}.");
@@ -193,101 +195,54 @@ internal static class BrandMark
         }
     }
 
-    internal static uint ToColorRef(uint rgb)
-    {
-        uint r = (rgb >> 16) & 0xFFu;
-        uint g = (rgb >> 8) & 0xFFu;
-        uint b = rgb & 0xFFu;
-        return (b << 16) | (g << 8) | r;
-    }
+    internal static uint ToColorRef(uint rgb) =>
+        ((rgb & 0xFFu) << 16) | (rgb & 0x00FF00u) | ((rgb >> 16) & 0xFFu);
 
     private static void Draw(HDC hdc, int cx, int cy, int size)
     {
         MarkPlacement place = Placement(size);
+        Span<Point> curve = stackalloc Point[3];
         foreach (MarkShape shape in Shapes)
         {
-            Paint(hdc, shape, place, cx, cy);
-        }
-    }
-
-    private static void Paint(HDC hdc, MarkShape shape, MarkPlacement place, int cx, int cy)
-    {
-        if (!PInvoke.BeginPath(hdc))
-        {
-            return;
-        }
-
-        Span<Point> curve = stackalloc Point[3];
-        foreach (MarkFigure figure in shape.Figures)
-        {
-            _ = PInvoke.MoveToEx(hdc, place.MapX(figure.StartX, cx), place.MapY(figure.StartY, cy));
-            foreach (MarkSeg seg in figure.Segs)
+            if (!PInvoke.BeginPath(hdc))
             {
-                if (seg.IsLine)
-                {
-                    _ = PInvoke.LineTo(hdc, place.MapX(seg.X, cx), place.MapY(seg.Y, cy));
-                    continue;
-                }
-
-                curve[0] = new Point(place.MapX(seg.X1, cx), place.MapY(seg.Y1, cy));
-                curve[1] = new Point(place.MapX(seg.X2, cx), place.MapY(seg.Y2, cy));
-                curve[2] = new Point(place.MapX(seg.X, cx), place.MapY(seg.Y, cy));
-                _ = PInvoke.PolyBezierTo(hdc, curve);
+                continue;
             }
 
-            _ = PInvoke.CloseFigure(hdc);
-        }
-
-        if (!PInvoke.EndPath(hdc))
-        {
-            _ = PInvoke.AbortPath(hdc);
-            return;
-        }
-
-        HBRUSH brush = PInvoke.CreateSolidBrush(new COLORREF(ToColorRef(shape.Rgb)));
-        HGDIOBJ old = PInvoke.SelectObject(hdc, brush);
-        _ = PInvoke.SetPolyFillMode(hdc, CREATE_POLYGON_RGN_MODE.WINDING);
-        _ = PInvoke.FillPath(hdc);
-        _ = PInvoke.SelectObject(hdc, old);
-        _ = PInvoke.DeleteObject(brush);
-    }
-
-    private static void Fill(HDC hdc, int size, COLORREF color)
-    {
-        HBRUSH brush = PInvoke.CreateSolidBrush(color);
-        HGDIOBJ old = PInvoke.SelectObject(hdc, brush);
-        _ = PInvoke.PatBlt(hdc, 0, 0, size, size, ROP_CODE.PATCOPY);
-        _ = PInvoke.SelectObject(hdc, old);
-        _ = PInvoke.DeleteObject(brush);
-    }
-
-    private static bool TryBounds(MarkShape[] shapes, out float minX, out float minY, out float maxX, out float maxY)
-    {
-        minX = float.PositiveInfinity;
-        minY = float.PositiveInfinity;
-        maxX = float.NegativeInfinity;
-        maxY = float.NegativeInfinity;
-        bool any = false;
-        foreach (MarkShape shape in shapes)
-        {
             foreach (MarkFigure figure in shape.Figures)
             {
-                Include(ref minX, ref minY, ref maxX, ref maxY, figure.StartX, figure.StartY);
-                any = true;
+                _ = PInvoke.MoveToEx(hdc, place.MapX(figure.StartX, cx), place.MapY(figure.StartY, cy));
                 foreach (MarkSeg seg in figure.Segs)
                 {
-                    if (!seg.IsLine)
+                    if (seg.IsLine)
                     {
-                        Include(ref minX, ref minY, ref maxX, ref maxY, seg.X1, seg.Y1);
-                        Include(ref minX, ref minY, ref maxX, ref maxY, seg.X2, seg.Y2);
+                        _ = PInvoke.LineTo(hdc, place.MapX(seg.X, cx), place.MapY(seg.Y, cy));
                     }
-
-                    Include(ref minX, ref minY, ref maxX, ref maxY, seg.X, seg.Y);
+                    else
+                    {
+                        curve[0] = new Point(place.MapX(seg.X1, cx), place.MapY(seg.Y1, cy));
+                        curve[1] = new Point(place.MapX(seg.X2, cx), place.MapY(seg.Y2, cy));
+                        curve[2] = new Point(place.MapX(seg.X, cx), place.MapY(seg.Y, cy));
+                        _ = PInvoke.PolyBezierTo(hdc, curve);
+                    }
                 }
-            }
-        }
 
-        return any;
+                _ = PInvoke.CloseFigure(hdc);
+            }
+
+            if (!PInvoke.EndPath(hdc))
+            {
+                _ = PInvoke.AbortPath(hdc);
+                continue;
+            }
+
+            HBRUSH brush = PInvoke.CreateSolidBrush(new COLORREF(ToColorRef(shape.Rgb)));
+            HGDIOBJ old = PInvoke.SelectObject(hdc, brush);
+            _ = PInvoke.SetPolyFillMode(hdc, CREATE_POLYGON_RGN_MODE.WINDING);
+            _ = PInvoke.FillPath(hdc);
+            _ = PInvoke.SelectObject(hdc, old);
+            _ = PInvoke.DeleteObject(brush);
+        }
     }
 
     private static void Include(ref float minX, ref float minY, ref float maxX, ref float maxY, float x, float y)
@@ -305,16 +260,9 @@ internal static class BrandMark
         return reader.ReadToEnd();
     }
 
-    private static Stream OpenEmbedded()
-    {
-        Stream? stream = typeof(BrandMark).Assembly.GetManifestResourceStream(ResourceName);
-        if (stream is null)
-        {
-            throw new InvalidOperationException("Missing embedded brand mark " + ResourceName + ".");
-        }
-
-        return stream;
-    }
+    private static Stream OpenEmbedded() =>
+        typeof(BrandMark).Assembly.GetManifestResourceStream(ResourceName)
+            ?? throw new InvalidOperationException("Missing embedded brand mark " + ResourceName + ".");
 
     private static bool TryAttr(ReadOnlySpan<char> tag, string name, out ReadOnlySpan<char> value)
     {
@@ -338,42 +286,9 @@ internal static class BrandMark
         return true;
     }
 
-    private static bool TryParseColor(ReadOnlySpan<char> fill, out uint rgb)
-    {
-        rgb = 0;
-        if (fill.Length != 7 || fill[0] != '#')
-        {
-            return false;
-        }
-
-        uint value = 0;
-        for (int i = 1; i < 7; i++)
-        {
-            int digit = Hex(fill[i]);
-            if (digit < 0)
-            {
-                return false;
-            }
-
-            value = (value << 4) | (uint)digit;
-        }
-
-        rgb = value;
-        return true;
-    }
-
-    private static int Hex(char c) => c switch
-    {
-        >= '0' and <= '9' => c - '0',
-        >= 'a' and <= 'f' => c - 'a' + 10,
-        >= 'A' and <= 'F' => c - 'A' + 10,
-        _ => -1,
-    };
-
-    private static bool TryStartPoint(ReadOnlySpan<char> data, out float x, out float y)
+    private static bool TryStartX(ReadOnlySpan<char> data, out float x)
     {
         x = 0;
-        y = 0;
         int i = 0;
         Skip(data, ref i);
         if (i >= data.Length || data[i] is not ('M' or 'm'))
@@ -382,19 +297,45 @@ internal static class BrandMark
         }
 
         i++;
-        return TryRead(data, ref i, out x) && TryRead(data, ref i, out y);
+        return TryRead(data, ref i, out x) && TryRead(data, ref i, out _);
     }
 
-    private static bool TryParsePath(string data, out MarkFigure[] figures, out string error)
+    private static MarkFigure[] ParsePath(string data)
     {
-        figures = [];
-        error = string.Empty;
         ReadOnlySpan<char> d = data.AsSpan();
-        PathBuilder builder = new();
-        int i = 0;
-        char cmd = '\0';
+        List<MarkFigure> figures = [];
+        List<MarkSeg> segs = [];
+        float sx = 0, sy = 0, x = 0, y = 0;
+        bool open = false, hasPoint = false;
         char repeat = '\0';
-        bool any = false;
+        int i = 0;
+
+        void Flush()
+        {
+            if (open && segs.Count > 0)
+            {
+                figures.Add(new MarkFigure(sx, sy, [.. segs]));
+            }
+
+            segs.Clear();
+            open = false;
+        }
+
+        void EnsureOpen()
+        {
+            if (!hasPoint)
+            {
+                throw new InvalidOperationException("Brand mark path segment before moveto.");
+            }
+
+            if (!open)
+            {
+                sx = x;
+                sy = y;
+                open = true;
+            }
+        }
+
         while (true)
         {
             Skip(d, ref i);
@@ -403,149 +344,91 @@ internal static class BrandMark
                 break;
             }
 
-            char c = d[i];
-            if (IsCommand(c))
+            char cmd;
+            if (IsCommand(d[i]))
             {
-                cmd = c;
-                i++;
-                repeat = cmd switch
-                {
-                    'M' => 'L',
-                    'm' => 'l',
-                    'Z' or 'z' => '\0',
-                    _ => cmd,
-                };
+                cmd = d[i++];
+                repeat = cmd switch { 'M' => 'L', 'm' => 'l', 'Z' or 'z' => '\0', _ => cmd };
             }
-            else if (repeat == '\0')
-            {
-                error = "expected a path command";
-                return false;
-            }
-            else
+            else if (repeat != '\0')
             {
                 cmd = repeat;
             }
+            else
+            {
+                throw new InvalidOperationException("Brand mark path expected a command.");
+            }
 
-            any = true;
-            switch (cmd)
+            bool rel = char.IsLower(cmd);
+            switch (char.ToUpperInvariant(cmd))
             {
                 case 'M':
-                    if (!TryReadPair(d, ref i, out float mx, out float my))
-                    {
-                        error = "moveto needs two numbers";
-                        return false;
-                    }
-
-                    builder.MoveTo(mx, my);
-                    repeat = 'L';
-                    break;
-                case 'm':
-                    if (!TryReadPair(d, ref i, out float dx, out float dy))
-                    {
-                        error = "moveto needs two numbers";
-                        return false;
-                    }
-
-                    builder.MoveTo(builder.HasPoint ? builder.X + dx : dx, builder.HasPoint ? builder.Y + dy : dy);
-                    repeat = 'l';
+                    (float mx, float my) = ReadPair(d, ref i);
+                    Flush();
+                    sx = x = rel && hasPoint ? x + mx : mx;
+                    sy = y = rel && hasPoint ? y + my : my;
+                    open = true;
+                    hasPoint = true;
+                    repeat = rel ? 'l' : 'L';
                     break;
                 case 'L':
-                    if (!TryReadPair(d, ref i, out float lx, out float ly) || !builder.LineTo(lx, ly))
-                    {
-                        error = "lineto needs a current point and two numbers";
-                        return false;
-                    }
-
-                    break;
-                case 'l':
-                    if (!TryReadPair(d, ref i, out float ldx, out float ldy) || !builder.LineTo(builder.X + ldx, builder.Y + ldy))
-                    {
-                        error = "lineto needs a current point and two numbers";
-                        return false;
-                    }
-
+                    (float lx, float ly) = ReadPair(d, ref i);
+                    EnsureOpen();
+                    x = rel ? x + lx : lx;
+                    y = rel ? y + ly : ly;
+                    segs.Add(MarkSeg.LineTo(x, y));
                     break;
                 case 'H':
-                    if (!TryRead(d, ref i, out float hx) || !builder.LineTo(hx, builder.Y))
-                    {
-                        error = "horizontal lineto needs a current point and a number";
-                        return false;
-                    }
-
-                    break;
-                case 'h':
-                    if (!TryRead(d, ref i, out float hdx) || !builder.LineTo(builder.X + hdx, builder.Y))
-                    {
-                        error = "horizontal lineto needs a current point and a number";
-                        return false;
-                    }
-
+                    float hx = ReadOne(d, ref i);
+                    EnsureOpen();
+                    x = rel ? x + hx : hx;
+                    segs.Add(MarkSeg.LineTo(x, y));
                     break;
                 case 'V':
-                    if (!TryRead(d, ref i, out float vy) || !builder.LineTo(builder.X, vy))
-                    {
-                        error = "vertical lineto needs a current point and a number";
-                        return false;
-                    }
-
-                    break;
-                case 'v':
-                    if (!TryRead(d, ref i, out float vdy) || !builder.LineTo(builder.X, builder.Y + vdy))
-                    {
-                        error = "vertical lineto needs a current point and a number";
-                        return false;
-                    }
-
+                    float vy = ReadOne(d, ref i);
+                    EnsureOpen();
+                    y = rel ? y + vy : vy;
+                    segs.Add(MarkSeg.LineTo(x, y));
                     break;
                 case 'C':
-                    if (!TryReadCubic(d, ref i, out float x1, out float y1, out float x2, out float y2, out float x, out float y)
-                        || !builder.CubicTo(x1, y1, x2, y2, x, y))
+                    (float x1, float y1) = ReadPair(d, ref i);
+                    (float x2, float y2) = ReadPair(d, ref i);
+                    (float cx, float cy) = ReadPair(d, ref i);
+                    EnsureOpen();
+                    if (rel)
                     {
-                        error = "curveto needs a current point and six numbers";
-                        return false;
+                        x1 += x;
+                        y1 += y;
+                        x2 += x;
+                        y2 += y;
+                        cx += x;
+                        cy += y;
                     }
 
-                    break;
-                case 'c':
-                    if (!TryReadCubic(d, ref i, out float dx1, out float dy1, out float dx2, out float dy2, out float cdx, out float cdy)
-                        || !builder.HasPoint
-                        || !builder.CubicTo(builder.X + dx1, builder.Y + dy1, builder.X + dx2, builder.Y + dy2, builder.X + cdx, builder.Y + cdy))
-                    {
-                        error = "curveto needs a current point and six numbers";
-                        return false;
-                    }
-
+                    segs.Add(MarkSeg.Curve(x1, y1, x2, y2, cx, cy));
+                    x = cx;
+                    y = cy;
                     break;
                 case 'Z':
-                case 'z':
-                    if (!builder.Close())
+                    if (!open && !hasPoint)
                     {
-                        error = "closepath before moveto";
-                        return false;
+                        throw new InvalidOperationException("Brand mark closepath before moveto.");
                     }
 
+                    Flush();
+                    x = sx;
+                    y = sy;
                     repeat = '\0';
                     break;
                 default:
-                    error = "unsupported path command '" + cmd + "'";
-                    return false;
+                    throw new InvalidOperationException($"Unsupported brand mark path command '{cmd}'.");
             }
         }
 
-        if (!any)
-        {
-            error = "empty path";
-            return false;
-        }
-
-        figures = builder.Finish();
-        if (figures.Length == 0)
-        {
-            error = "path has no figure";
-            return false;
-        }
-
-        return true;
+        Flush();
+        return figures.Count > 0
+            ? [.. figures]
+            : throw new InvalidOperationException("Brand mark path has no figure.");
     }
 
     private static bool IsCommand(char c) => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z');
@@ -558,34 +441,13 @@ internal static class BrandMark
         }
     }
 
-    private static bool TryReadPair(ReadOnlySpan<char> data, ref int i, out float x, out float y)
-    {
-        y = 0;
-        return TryRead(data, ref i, out x) && TryRead(data, ref i, out y);
-    }
+    private static float ReadOne(ReadOnlySpan<char> data, ref int i) =>
+        TryRead(data, ref i, out float value)
+            ? value
+            : throw new InvalidOperationException("Brand mark path expected a number.");
 
-    private static bool TryReadCubic(
-        ReadOnlySpan<char> data,
-        ref int i,
-        out float x1,
-        out float y1,
-        out float x2,
-        out float y2,
-        out float x,
-        out float y)
-    {
-        y1 = 0;
-        x2 = 0;
-        y2 = 0;
-        x = 0;
-        y = 0;
-        return TryRead(data, ref i, out x1)
-            && TryRead(data, ref i, out y1)
-            && TryRead(data, ref i, out x2)
-            && TryRead(data, ref i, out y2)
-            && TryRead(data, ref i, out x)
-            && TryRead(data, ref i, out y);
-    }
+    private static (float X, float Y) ReadPair(ReadOnlySpan<char> data, ref int i) =>
+        (ReadOne(data, ref i), ReadOne(data, ref i));
 
     private static bool TryRead(ReadOnlySpan<char> data, ref int i, out float value)
     {
@@ -597,151 +459,39 @@ internal static class BrandMark
         }
 
         int start = i;
-        int sign = 1;
-        if (data[i] == '+')
+        if (data[i] is '+' or '-')
         {
-            i++;
-        }
-        else if (data[i] == '-')
-        {
-            sign = -1;
             i++;
         }
 
-        long ip = 0;
         bool any = false;
         while (i < data.Length && data[i] is >= '0' and <= '9')
         {
             any = true;
-            ip = (ip * 10) + (data[i] - '0');
             i++;
         }
 
-        long fp = 0;
-        int fd = 0;
         if (i < data.Length && data[i] == '.')
         {
             i++;
             while (i < data.Length && data[i] is >= '0' and <= '9')
             {
                 any = true;
-                fp = (fp * 10) + (data[i] - '0');
-                fd++;
                 i++;
             }
         }
 
-        if (!any)
+        if (!any || !float.TryParse(
+            data[start..i],
+            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture,
+            out value))
         {
             i = start;
             return false;
         }
 
-        float number = ip;
-        if (fd > 0)
-        {
-            number += fp / MathF.Pow(10, fd);
-        }
-
-        value = sign * number;
         return true;
-    }
-
-    private readonly record struct SolidPath(uint Rgb, string Data, float StartX);
-
-    private sealed class PathBuilder
-    {
-        private readonly List<MarkFigure> _figures = [];
-        private readonly List<MarkSeg> _segs = [];
-        private float _sx;
-        private float _sy;
-        private bool _open;
-
-        internal float X { get; private set; }
-
-        internal float Y { get; private set; }
-
-        internal bool HasPoint { get; private set; }
-
-        internal void MoveTo(float x, float y)
-        {
-            Flush();
-            _sx = X = x;
-            _sy = Y = y;
-            _open = true;
-            HasPoint = true;
-        }
-
-        internal bool LineTo(float x, float y)
-        {
-            if (!HasPoint)
-            {
-                return false;
-            }
-
-            if (!_open)
-            {
-                MoveTo(X, Y);
-            }
-
-            _segs.Add(MarkSeg.LineTo(x, y));
-            X = x;
-            Y = y;
-            return true;
-        }
-
-        internal bool CubicTo(float x1, float y1, float x2, float y2, float x, float y)
-        {
-            if (!HasPoint)
-            {
-                return false;
-            }
-
-            if (!_open)
-            {
-                MoveTo(X, Y);
-            }
-
-            _segs.Add(MarkSeg.Curve(x1, y1, x2, y2, x, y));
-            X = x;
-            Y = y;
-            return true;
-        }
-
-        internal bool Close()
-        {
-            if (!_open && !HasPoint)
-            {
-                return false;
-            }
-
-            Flush();
-            X = _sx;
-            Y = _sy;
-            return true;
-        }
-
-        internal MarkFigure[] Finish()
-        {
-            Flush();
-            return [.. _figures];
-        }
-
-        private void Flush()
-        {
-            if (!_open)
-            {
-                return;
-            }
-
-            if (_segs.Count > 0)
-            {
-                _figures.Add(new MarkFigure(_sx, _sy, [.. _segs]));
-            }
-
-            _segs.Clear();
-            _open = false;
-        }
     }
 }
 

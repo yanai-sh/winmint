@@ -4,14 +4,14 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class ShellStampTests
+public sealed class ShellStampTests
 {
     [Fact]
     public void StampPowerShellSkel_writes_missing_files_and_keeps_existing()
     {
-        string root = Path.Combine(Path.GetTempPath(), "winmint-shell-stamp-" + Guid.NewGuid().ToString("N"));
-        string skel = Path.Combine(root, "skel");
-        string dest = Path.Combine(root, "Documents", "PowerShell");
+        using TempDir root = new("winmint-shell-stamp");
+        string skel = root.Combine("skel");
+        string dest = root.Combine("Documents", "PowerShell");
         Directory.CreateDirectory(skel);
         File.WriteAllText(Path.Combine(skel, "Microsoft.PowerShell_profile.ps1"), "# profile");
         File.WriteAllText(Path.Combine(skel, "powershell.config.json"), "{}");

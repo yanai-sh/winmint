@@ -1,11 +1,12 @@
+using System.ComponentModel;
+
 using WinMint.Orchestrator;
-using WinMint.Wizard;
 using WinMint.Wizard.ViewModels;
 
 namespace WinMint.Tests;
 
 /// <summary>Wizard behavior through the shell and each stage's public binding interface.</summary>
-public class WizardViewModelTests
+public sealed class WizardViewModelTests
 {
     [Fact]
     public async Task Replan_reports_an_unknown_chip_key_as_status_instead_of_throwing()
@@ -13,7 +14,7 @@ public class WizardViewModelTests
         using WizardViewModel vm = Vm();
         vm.Software.Chips.Browsers.Add(new ChipItem("not-in-catalog", "Nope", isSelected: true));
 
-        await vm.ReplanAsync();
+        await vm.ReplanAsync(TestContext.Current.CancellationToken);
 
         Assert.True(vm.Source.Status.IsError);
         Assert.Contains("packages.catalog.unknown", vm.Source.Status.Message, StringComparison.Ordinal);
@@ -25,7 +26,24 @@ public class WizardViewModelTests
     {
         using WizardViewModel vm = Vm();
 
+        Assert.True(vm.CloseCommand.CanExecute(null));
+        Exception? exception = Record.Exception(() => vm.CloseCommand.Execute(null));
+        Assert.Null(exception);
+        Assert.Equal("Source", vm.StageLabel);
+        Assert.Equal(0, vm.StepIndex);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public void Close_with_a_host_window_invokes_close_delegate()
+    {
+        int closeCount = 0;
+        using WizardViewModel vm = new(storage: null, close: () => closeCount++, sourceMedia: null);
+
+        Assert.True(vm.CloseCommand.CanExecute(null));
         vm.CloseCommand.Execute(null);
+
+        Assert.Equal(1, closeCount);
     }
 
     [Fact]
@@ -103,7 +121,7 @@ public class WizardViewModelTests
             Assert.Contains("wim.probe.indexMissing", vm.Source.Status.Message, StringComparison.Ordinal);
 
             vm.Source.SelectedWimIndex = available;
-            await vm.ReplanAsync();
+            await vm.ReplanAsync(TestContext.Current.CancellationToken);
 
             Assert.True(vm.CanBuild);
             Assert.DoesNotContain("do-not-show-me", vm.Review!.Summary.PreviewJson, StringComparison.Ordinal);
@@ -139,7 +157,7 @@ public class WizardViewModelTests
             vm.Software.Desktop.SelectTaskbarCommand.Execute("yasb");
             vm.Software.Advanced.Winget = "AmN.yasb";
 
-            await vm.ReplanAsync();
+            await vm.ReplanAsync(TestContext.Current.CancellationToken);
 
             Assert.NotNull(vm.Review);
             using System.Text.Json.JsonDocument profile =
@@ -194,10 +212,36 @@ public class WizardViewModelTests
 
     private static async Task WaitForProbeAsync(WizardViewModel vm)
     {
-        for (int i = 0; i < 100 && vm.Source.IsWimProbeBusy; i++)
+        if (!vm.Source.IsWimProbeBusy)
         {
-            await Task.Delay(10, TestContext.Current.CancellationToken);
+            return;
         }
+
+        TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(SourceStageViewModel.IsWimProbeBusy) or null or ""
+                && !vm.Source.IsWimProbeBusy)
+            {
+                done.TrySetResult();
+            }
+        }
+
+        vm.Source.PropertyChanged += OnPropertyChanged;
+        try
+        {
+            if (!vm.Source.IsWimProbeBusy)
+            {
+                return;
+            }
+
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            vm.Source.PropertyChanged -= OnPropertyChanged;
+        }
+
         Assert.False(vm.Source.IsWimProbeBusy);
     }
 
@@ -242,7 +286,9 @@ public class WizardViewModelTests
 
     private sealed class QueuedProbe : ISourceMediaProbe
     {
+        private readonly Lock _gate = new();
         private readonly List<TaskCompletionSource<Result<IReadOnlyList<WimIndexInfo>, Failure>>> _calls = [];
+        private readonly List<(int Count, TaskCompletionSource Ready)> _waiters = [];
 
         public Task<Result<IReadOnlyList<WimIndexInfo>, Failure>> ListIndexesAsync(
             string sourceIsoPath,
@@ -250,7 +296,20 @@ public class WizardViewModelTests
         {
             TaskCompletionSource<Result<IReadOnlyList<WimIndexInfo>, Failure>> completion =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
-            _calls.Add(completion);
+            lock (_gate)
+            {
+                _calls.Add(completion);
+                int count = _calls.Count;
+                for (int i = _waiters.Count - 1; i >= 0; i--)
+                {
+                    if (count >= _waiters[i].Count)
+                    {
+                        _waiters[i].Ready.TrySetResult();
+                        _waiters.RemoveAt(i);
+                    }
+                }
+            }
+
             return completion.Task;
         }
 
@@ -270,11 +329,23 @@ public class WizardViewModelTests
 
         public async Task WaitForCallsAsync(int count)
         {
-            for (int i = 0; i < 100 && _calls.Count < count; i++)
+            TaskCompletionSource? waiter;
+            lock (_gate)
             {
-                await Task.Delay(10, TestContext.Current.CancellationToken);
+                if (_calls.Count >= count)
+                {
+                    return;
+                }
+
+                waiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiters.Add((count, waiter));
             }
-            Assert.True(_calls.Count >= count, $"Expected {count} probe calls, got {_calls.Count}.");
+
+            await waiter.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            lock (_gate)
+            {
+                Assert.True(_calls.Count >= count, $"Expected {count} probe calls, got {_calls.Count}.");
+            }
         }
 
         public void Complete(int call)
@@ -286,7 +357,13 @@ public class WizardViewModelTests
                 "Professional",
                 "10.0.26100.1",
                 "26100");
-            _calls[call].SetResult(Result.Ok<IReadOnlyList<WimIndexInfo>, Failure>([row]));
+            TaskCompletionSource<Result<IReadOnlyList<WimIndexInfo>, Failure>> target;
+            lock (_gate)
+            {
+                target = _calls[call];
+            }
+
+            target.SetResult(Result.Ok<IReadOnlyList<WimIndexInfo>, Failure>([row]));
         }
     }
 }

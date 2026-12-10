@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 param(
     [Parameter(Mandatory)] [string] $MountDir,
     [Parameter(Mandatory)] [string] $WorkDirectory,
@@ -13,6 +13,7 @@ param(
 # Download → MSI extract → SurfaceMsiSafe classify → DISM Add-Driver (install.wim + boot.wim subset).
 
 . (Join-Path $PSScriptRoot 'Invoke-WinMintDism.ps1')
+. (Join-Path $PSScriptRoot 'Invoke-WinMintDownload.ps1')
 
 function Test-MicrosoftDownloadUri {
     param([string] $Uri)
@@ -45,79 +46,15 @@ function Invoke-WinMintSurfaceMsiBitsDownload {
     if ($Uri -notmatch '\.msi(\?|$)') {
         throw "Surface MSI download URL must end in .msi: $Uri"
     }
-    $bitsadmin = Join-Path $env:SystemRoot 'System32\bitsadmin.exe'
-    if (-not (Test-Path -LiteralPath $bitsadmin)) {
-        throw 'bitsadmin.exe missing; cannot BITS-fetch Surface MSI'
-    }
-    $dir = Split-Path -Parent $Destination
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $leaf = Split-Path -Leaf $Destination
-    $lastErr = $null
-    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
-        if (Test-Path -LiteralPath $Destination) {
-            Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
-        }
-        $job = 'WinMintSurface-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-        Write-Output "surface BITS start $leaf (attempt $attempt/$Attempts)"
-        try {
-            & $bitsadmin /create /download $job | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "BITS /create failed ($LASTEXITCODE)" }
-            & $bitsadmin /addfile $job $Uri $Destination | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "BITS /addfile failed ($LASTEXITCODE): $Uri" }
-            & $bitsadmin /setpriority $job FOREGROUND | Out-Null
-            & $bitsadmin /resume $job | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "BITS /resume failed ($LASTEXITCODE): $Uri" }
-            $wait = [Diagnostics.Stopwatch]::StartNew()
-            $lastTrail = $null
-            $trailBeat = [Diagnostics.Stopwatch]::StartNew()
-            while ($true) {
-                $lines = @(
-                    & $bitsadmin /rawreturn /getstate $job 2>&1 |
-                        ForEach-Object { "$_".Trim() } |
-                        Where-Object { $_ }
-                )
-                if ($LASTEXITCODE -ne 0) {
-                    throw "BITS /getstate failed ($LASTEXITCODE): $($lines -join ' ')"
-                }
-                $state = if ($lines.Count) { [string]$lines[-1] } else { 'UNKNOWN' }
-                $mb = 0
-                if (Test-Path -LiteralPath $Destination) {
-                    $mb = [math]::Round((Get-Item -LiteralPath $Destination).Length / 1MB)
-                }
-                $status = "surface BITS $state ${mb}MB $leaf ($([int]$wait.Elapsed.TotalSeconds)s)"
-                if ($state -ne $lastTrail -or $trailBeat.Elapsed.TotalSeconds -ge 60) {
-                    Write-Output $status
-                    $lastTrail = $state
-                    $trailBeat.Restart()
-                }
-                if ($state -eq 'TRANSFERRED') { break }
-                if ($state -in @('ERROR', 'CANCELLED', 'ACKNOWLEDGED')) {
-                    throw "BITS $state : $Uri"
-                }
-                if ($state -eq 'SUSPENDED') {
-                    & $bitsadmin /resume $job | Out-Null
-                }
-                # ponytail: 45m wall per attempt — Surface MSI is large; upgrade = catalog cache.
-                if ($wait.Elapsed.TotalMinutes -ge 45) {
-                    throw "BITS timed out after 45 minutes: $Uri"
-                }
-                Start-Sleep -Seconds 15
-            }
-            & $bitsadmin /complete $job | Out-Null
-            if (-not (Test-Path -LiteralPath $Destination -PathType Leaf)) {
-                throw "BITS completed but file missing: $Destination"
-            }
-            Write-Output "surface BITS ok $leaf"
-            return
-        }
-        catch {
-            $lastErr = $_
-            & $bitsadmin /cancel $job 2>$null | Out-Null
-            Write-Output "surface BITS fail attempt $attempt/$Attempts : $($_.Exception.Message)"
-            if ($attempt -lt $Attempts) { Start-Sleep -Seconds 10 }
-        }
-    }
-    throw "Surface MSI BITS download failed after $Attempts attempts: $lastErr"
+    # ponytail: 45m wall per attempt — Surface MSI is large; upgrade = catalog cache.
+    Invoke-WinMintBitsDownload `
+        -Uri $Uri `
+        -Destination $Destination `
+        -JobPrefix 'WinMintSurface-' `
+        -Label 'surface BITS' `
+        -Attempts $Attempts `
+        -TimeoutMinutes 45 `
+        -OnLog { param($msg) Write-Output $msg }
 }
 
 function Get-WinMintBootSetupCriticalClass {

@@ -3,11 +3,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'tools\host\WinMint-MaintainerCheck.ps1')
-
-function Assert-True([bool] $Cond, [string] $Msg) {
-    if (-not $Cond) { throw $Msg }
-}
 
 # --- UBR parse ---
 Assert-True ((ConvertFrom-WinMintWimImageUbr -Version '10.0.26200.6584' -ServicePackBuild '26200') -eq 6584) 'version UBR'
@@ -131,16 +128,13 @@ Test-WinMintSourceIsoWimRow -ExpectedTrain '26H2' -Row ([ordered]@{
         languages    = 'en-US'
         version      = '10.0.26300.9457'
     })
-$threwTrain = $false
-try {
+Assert-Throws -Action {
     Test-WinMintSourceIsoWimRow -ExpectedTrain '26H2' -Row ([ordered]@{
             architecture = 'ARM64'
             languages    = 'en-US'
             version      = '10.0.26200.9457'
         })
-}
-catch { $threwTrain = $true }
-Assert-True $threwTrain '26H2 fixture must reject a 25H2 WIM family'
+} -ExpectedPattern 'Source ISO train mismatch: expected family 26300 \(26H2\), got 26200' -Case '26H2 fixture must reject a 25H2 WIM family'
 
 # --- wrapper token honesty (exit 2 must not print quality-check ok) ---
 $wrapper = Get-Content -LiteralPath (Join-Path $repo 'tools\host\Invoke-MaintainerCheck.ps1') -Raw -Encoding utf8

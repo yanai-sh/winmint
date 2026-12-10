@@ -2,7 +2,7 @@ using WinMint.WinPeApply;
 
 namespace WinMint.Tests;
 
-public class ImageFitTests
+public sealed class ImageFitTests
 {
     [Fact]
     public void Decide_fits_only_when_both_sizes_are_known_and_the_volume_is_large_enough()

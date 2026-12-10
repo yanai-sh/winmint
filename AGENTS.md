@@ -10,6 +10,7 @@ CLI and Wizard collect intent through HostCompile. Run offline ImageServicing th
 | Profile, plan, host review, or Apply | [Orchestrator](src/WinMint.Orchestrator/) · [Contracts](src/WinMint.Contracts/) · [servicing](servicing/) |
 | FirstLogon | [Provisioning](src/WinMint.Provisioning/) |
 | WinPE or USB | [WinPE launcher](payload/winpe/LaunchApply.cmd) · [WinPeApply](src/WinMint.WinPeApply/) · [maintainer recipes](docs/maintainer.md#usb-media) |
+| Host watch dashboard | [Watch](src/WinMint.Watch/) · [Watch-Host](tools/host/Watch-Host.ps1) |
 | Package choices | [catalog](config/packages.json) · [proof](config/packages.proof.json) |
 | C# project or dependency changes | [.NET conventions](.agents/skills/dotnet-best-practices/SKILL.md) |
 | Verify Microsoft platform behavior | [Microsoft docs lookup](.agents/skills/microsoft-docs/SKILL.md) |

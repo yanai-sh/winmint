@@ -5,7 +5,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class PackageBestEffortTests
+public sealed class PackageBestEffortTests
 {
     [Fact]
     public async Task Shell_winget_failure_continues_when_not_strict()

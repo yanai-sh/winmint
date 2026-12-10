@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'tools/release/Get-WinMintReleaseVersion.ps1')
 
 $commit = '0123456789abcdef0123456789abcdef01234567'
@@ -13,10 +14,9 @@ if ($v.AssemblyVersion -cne '1.2.0.0') { throw "AssemblyVersion $($v.AssemblyVer
 if ($v.InformationalVersion -cne "1.2.3+$commit") { throw "InformationalVersion $($v.InformationalVersion)" }
 
 foreach ($bad in @('v1.2', '1.2.3', 'v1.2.3-local', 'v0.0.0-local', 'v1.2.3.4')) {
-    $threw = $false
-    try { Convert-WinMintReleaseTag -Tag $bad -Commit $commit | Out-Null }
-    catch { $threw = $true }
-    if (-not $threw) { throw "accepted illegal tag $bad" }
+    Assert-Throws -Action { Convert-WinMintReleaseTag -Tag $bad -Commit $commit } `
+        -ExpectedPattern 'Tag must match vMAJOR\.MINOR\.PATCH' `
+        -Case "illegal tag $bad"
 }
 
 $props = Get-Content -LiteralPath (Join-Path $repo 'Directory.Build.props') -Raw

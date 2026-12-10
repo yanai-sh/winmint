@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ExpectedEvidenceWslWireTests
+public sealed class ExpectedEvidenceWslWireTests
 {
     [Fact]
     public async Task Apply_expected_evidence_lists_wsl_kinds_and_store_install_ids()
@@ -30,50 +30,35 @@ public class ExpectedEvidenceWslWireTests
         Result<HostPlan, HostComposeError> host = HostCompile.PlanDocument(parsed.Value);
         Assert.True(host.IsOk, host.IsOk ? null : host.Error.Message);
 
-        string work = Path.Combine(Path.GetTempPath(), "winmint-wsl-evidence-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        try
-        {
-            File.WriteAllText(Path.Combine(work, "source.iso"), "iso-stub");
-            Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
-                host.Value.Artifacts,
-                new ServicingRun(
-                    Path.Combine(work, "source.iso"),
-                    work,
-                    Path.Combine(work, "out.iso")),
-                new ImageServicingTestFakes.RecordingElevatedPlanRunner(),
-                TestContext.Current.CancellationToken);
-            Assert.True(result.IsOk, result.IsOk ? null : result.Error.Message);
+        using TempDir work = new("winmint-wsl-evidence");
+        File.WriteAllText(work.Combine("source.iso"), "iso-stub");
+        Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
+            host.Value.Artifacts,
+            new ServicingRun(
+                work.Combine("source.iso"),
+                work.FullPath,
+                work.Combine("out.iso")),
+            new ImageServicingTestFakes.RecordingElevatedPlanRunner(),
+            TestContext.Current.CancellationToken);
+        Assert.True(result.IsOk, result.IsOk ? null : result.Error.Message);
 
-            using JsonDocument doc = JsonDocument.Parse(
-                File.ReadAllBytes(Path.Combine(work, "expected-evidence.json")));
-            HashSet<string> kinds = doc.RootElement.GetProperty("requiredJobKinds")
-                .EnumerateArray()
-                .Select(static e => e.GetString()!)
-                .ToHashSet(StringComparer.Ordinal);
-            Assert.Contains(ProvisionJobKindWire.WslPlatform, kinds);
-            Assert.Contains(ProvisionJobKindWire.Wsl, kinds);
+        using JsonDocument doc = JsonDocument.Parse(
+            File.ReadAllBytes(work.Combine("expected-evidence.json")));
+        HashSet<string> kinds = doc.RootElement.GetProperty("requiredJobKinds")
+            .EnumerateArray()
+            .Select(static e => e.GetString()!)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains(ProvisionJobKindWire.WslPlatform, kinds);
+        Assert.Contains(ProvisionJobKindWire.Wsl, kinds);
 
-            HashSet<string> wslIds = doc.RootElement.GetProperty("requiredWslPackageIds")
-                .EnumerateArray()
-                .Select(static e => e.GetString()!)
-                .ToHashSet(StringComparer.Ordinal);
-            Assert.Contains("FedoraLinux-44", wslIds);
-            Assert.True(doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
-            Assert.Equal(host.Value.Artifacts.PackageWireHonest,
-                doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
-        }
-        finally
-        {
-            try
-            {
-                Directory.Delete(work, recursive: true);
-            }
-            catch
-            {
-                // ponytail: temp cleanup
-            }
-        }
+        HashSet<string> wslIds = doc.RootElement.GetProperty("requiredWslPackageIds")
+            .EnumerateArray()
+            .Select(static e => e.GetString()!)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("FedoraLinux-44", wslIds);
+        Assert.True(doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
+        Assert.Equal(host.Value.Artifacts.PackageWireHonest,
+            doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
     }
 
     [Fact]

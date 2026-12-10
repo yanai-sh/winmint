@@ -6,7 +6,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class ProductPostureTests
+public sealed class ProductPostureTests
 {
     [Fact]
     public void MergeWinget_constants_first_then_profile_deduped()

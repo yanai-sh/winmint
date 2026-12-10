@@ -2,7 +2,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class GitHubAssetDownloadTests
+public sealed class GitHubAssetDownloadTests
 {
     [Fact]
     public void PickReleaseAsset_prefers_wsl_over_bundle_and_sha()

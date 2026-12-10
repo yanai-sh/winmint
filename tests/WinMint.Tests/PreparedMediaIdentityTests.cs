@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PreparedMediaIdentityTests
+public sealed class PreparedMediaIdentityTests
 {
     [Fact]
     public void Same_bytes_at_two_paths_share_identity()

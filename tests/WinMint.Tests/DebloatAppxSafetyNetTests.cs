@@ -7,7 +7,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 namespace WinMint.Tests;
 
 /// <summary>Ticket 13 — FirstLogon AppX safety-net job at S3 (fake PackageManager).</summary>
-public class DebloatAppxSafetyNetTests
+public sealed class DebloatAppxSafetyNetTests
 {
     [Fact]
     public async Task Shell_appx_safetyNet_removes_registered_packages_matching_catalog_ids()

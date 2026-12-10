@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>S1 — BuildPlan passwordPath purity (no filesystem I/O).</summary>
-public class BuildPlanPasswordPathTests
+public sealed class BuildPlanPasswordPathTests
 {
     [Fact]
     public void TryParseProfile_path_only_retains_authored_path_without_reading()

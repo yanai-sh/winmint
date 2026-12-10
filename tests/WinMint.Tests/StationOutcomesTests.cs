@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class StationOutcomesTests
+public sealed class StationOutcomesTests
 {
     [Fact]
     public void Minimal_seeds_empty_software_and_windows_taskbar()

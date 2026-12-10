@@ -4,7 +4,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ServicingWorkspaceTests
+public sealed class ServicingWorkspaceTests
 {
     [Fact]
     public void Leaf_names_match_manifest()
@@ -58,60 +58,45 @@ public class ServicingWorkspaceTests
         Result<HostPlan, HostComposeError> host = HostCompile.PlanDocument(parsed.Value);
         Assert.True(host.IsOk, host.IsOk ? null : host.Error.Message);
 
-        string work = Path.Combine(Path.GetTempPath(), "winmint-expected-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        try
+        using TempDir work = new("winmint-expected");
+        File.WriteAllText(work.Combine("source.iso"), "iso-stub");
+        Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
+            host.Value.Artifacts,
+            new ServicingRun(
+                work.Combine("source.iso"),
+                work.FullPath,
+                work.Combine("out.iso")),
+            new ImageServicingTestFakes.RecordingElevatedPlanRunner(),
+            TestContext.Current.CancellationToken);
+        Assert.True(result.IsOk, result.IsOk ? null : result.Error.Message);
+
+        using JsonDocument doc = JsonDocument.Parse(
+            File.ReadAllBytes(work.Combine("expected-evidence.json")));
+        Assert.Equal(
+            ImageServicing.ExpectedEvidenceSchemaVersion,
+            doc.RootElement.GetProperty("schemaVersion").GetString());
+        HashSet<string> keys = doc.RootElement.GetProperty("requiredDigestKeys")
+            .EnumerateArray()
+            .Select(static e => e.GetString()!)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (string digest in ProductPosture.AlwaysOnDigestKeys)
         {
-            File.WriteAllText(Path.Combine(work, "source.iso"), "iso-stub");
-            Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
-                host.Value.Artifacts,
-                new ServicingRun(
-                    Path.Combine(work, "source.iso"),
-                    work,
-                    Path.Combine(work, "out.iso")),
-                new ImageServicingTestFakes.RecordingElevatedPlanRunner(),
-                TestContext.Current.CancellationToken);
-            Assert.True(result.IsOk, result.IsOk ? null : result.Error.Message);
-
-            using JsonDocument doc = JsonDocument.Parse(
-                File.ReadAllBytes(Path.Combine(work, "expected-evidence.json")));
-            Assert.Equal(
-                ImageServicing.ExpectedEvidenceSchemaVersion,
-                doc.RootElement.GetProperty("schemaVersion").GetString());
-            HashSet<string> keys = doc.RootElement.GetProperty("requiredDigestKeys")
-                .EnumerateArray()
-                .Select(static e => e.GetString()!)
-                .ToHashSet(StringComparer.Ordinal);
-            foreach (string digest in ProductPosture.AlwaysOnDigestKeys)
-            {
-                Assert.Contains(digest, keys);
-            }
-            Assert.DoesNotContain("usbMedia.sha256", keys);
-
-            HashSet<string> winget = doc.RootElement.GetProperty("requiredWingetIds")
-                .EnumerateArray()
-                .Select(static e => e.GetString()!)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (string id in ProductPosture.WingetIds)
-            {
-                Assert.Contains(id, winget);
-            }
-
-            Assert.True(doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
-            Assert.Equal(
-                host.Value.Artifacts.PackageWireHonest,
-                doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
+            Assert.Contains(digest, keys);
         }
-        finally
+        Assert.DoesNotContain("usbMedia.sha256", keys);
+
+        HashSet<string> winget = doc.RootElement.GetProperty("requiredWingetIds")
+            .EnumerateArray()
+            .Select(static e => e.GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in ProductPosture.WingetIds)
         {
-            try
-            {
-                Directory.Delete(work, recursive: true);
-            }
-            catch
-            {
-                // ponytail: temp cleanup
-            }
+            Assert.Contains(id, winget);
         }
+
+        Assert.True(doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
+        Assert.Equal(
+            host.Value.Artifacts.PackageWireHonest,
+            doc.RootElement.GetProperty("packageWireHonest").GetBoolean());
     }
 }

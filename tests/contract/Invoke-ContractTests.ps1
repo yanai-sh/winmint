@@ -1,7 +1,8 @@
 #requires -Version 7.6
 param(
     [string] $StatusPath = '',
-    [string] $RunId = ''
+    [string] $RunId = '',
+    [string] $Filter = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -13,6 +14,13 @@ if ($writeStatus) {
 }
 
 $scripts = @(Get-ChildItem -LiteralPath $here -Filter 'Test-*.ps1' | Sort-Object Name)
+if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+    $pattern = if ($Filter.Contains('*') -or $Filter.Contains('?')) { $Filter } else { "*$Filter*" }
+    $scripts = @($scripts | Where-Object { $_.BaseName -like $pattern })
+    if ($scripts.Count -eq 0) {
+        throw "No contract tests matched filter '$Filter'."
+    }
+}
 $count = $scripts.Count
 $index = 0
 foreach ($script in $scripts) {

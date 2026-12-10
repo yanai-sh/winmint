@@ -8,7 +8,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class ShellDesktopJobTests
+public sealed class ShellDesktopJobTests
 {
     [Fact]
     public void Plan_emits_shell_desktop_after_chrome_when_yasb_selected()

@@ -35,12 +35,34 @@ foreach ($rel in @(
         'bin\wizard\WinMint.Contracts.dll',
         'bin\wizard\WinMint.Orchestrator.dll',
         'artifacts\provisioning\WinMint.Provisioning.exe',
-        'artifacts\provisioning\Supervisor.exe',
         'artifacts\winpe-apply\WinMintApply.exe'
     )) { [void]$winmintPeAllow.Add($rel) }
 
 $generatedAfterSigning = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($rel in @('unsigned-manifest.json', 'release-manifest.json')) { [void]$generatedAfterSigning.Add($rel) }
+
+$toolsScriptAllow = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($rel in @(
+        'tools\AcceptanceManifest.ps1',
+        'tools\Resolve-OutputIso.ps1',
+        'tools\apply\Assert-ApplyEvidence.ps1',
+        'tools\apply\Invoke-HostApply.ps1',
+        'tools\apply\Invoke-PrimaryGate.ps1',
+        'tools\apply\Invoke-PrimaryGateWizard.ps1',
+        'tools\apply\Invoke-WarmMediaAcceptance.ps1',
+        'tools\host\Assert-DebloatDigestPins.ps1',
+        'tools\host\Assert-ImageEvidenceCore.ps1',
+        'tools\host\Get-WinMintDefaultWimIndex.ps1',
+        'tools\host\Invoke-ArtifactHygiene.ps1',
+        'tools\host\Invoke-PackagesCheck.ps1',
+        'tools\host\Invoke-WinMintCli.ps1',
+        'tools\host\Invoke-WinMintWizard.ps1',
+        'tools\host\Resolve-WinMintPublishedBinary.ps1',
+        'tools\host\WinMintHostConsole.ps1',
+        'tools\host\WinMintPaths.ps1',
+        'tools\host\Write-WinMintHostProgress.ps1',
+        'tools\host\Write-WinMintSourceStamp.ps1'
+    )) { [void]$toolsScriptAllow.Add($rel) }
 
 function Get-Rel([string] $Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -63,8 +85,9 @@ foreach ($file in $files) {
         $relNorm.StartsWith('artifacts\provisioning\', [StringComparison]::OrdinalIgnoreCase) -or
         $relNorm.StartsWith('artifacts\winpe-apply\', [StringComparison]::OrdinalIgnoreCase)
     $underScripts = $relNorm.StartsWith('servicing\', [StringComparison]::OrdinalIgnoreCase) -or
-        $relNorm.StartsWith('tools\', [StringComparison]::OrdinalIgnoreCase) -or
-        $relNorm.StartsWith('payload\', [StringComparison]::OrdinalIgnoreCase)
+        $relNorm.StartsWith('post-install\', [StringComparison]::OrdinalIgnoreCase) -or
+        $relNorm.StartsWith('payload\', [StringComparison]::OrdinalIgnoreCase) -or
+        $toolsScriptAllow.Contains($relNorm)
 
     if ($generatedAfterSigning.Contains($rel) -or $generatedAfterSigning.Contains($relNorm)) {
         $class = 'generated-after-signing'

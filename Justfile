@@ -63,9 +63,9 @@ usb-qemu-probe IMAGE AAVMF_CODE AAVMF_VARS QEMU="qemu-system-aarch64":
 usb-pikvm-probe BASE_URI RAW MANIFEST:
     pwsh -NoProfile -Command '$credential = Get-Credential -Message ''PiKVM credentials''; & ''{{justfile_directory()}}/tools/usb/Invoke-PiKvmUsbBootProbe.ps1'' -BaseUri ''{{BASE_URI}}'' -Credential $credential -RawImagePath ''{{RAW}}'' -ImageManifestPath ''{{MANIFEST}}'' -ManualPower'
 
-# Discover tests/contract/Test-*.ps1 (WinPE / DISM / release helpers that cannot run on a live host).
-contract-tests:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Invoke-ContractTests.ps1'
+# Discover tests/contract/Test-*.ps1 (WinPE / DISM / release helpers that cannot run on a live host). Pass FILTER to run a subset.
+contract-tests FILTER="":
+    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Invoke-ContractTests.ps1'{{ if FILTER != "" { " -Filter '" + FILTER + "'" } else { "" } }}
 
 # Live winget/scoop prove → config/packages.proof.json. Not in `just check` (offline proof enforces freshness).
 packages-check:
@@ -79,37 +79,9 @@ quality-check:
 maintainer-check:
     pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-MaintainerCheck.ps1'
 
-bootstrap-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-BootstrapContract.ps1'
-
-# WinPE decides which disk to erase with no operator present — prove every branch, including refusal.
-disk-guard-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-DiskGuard.ps1'
-
-packages-check-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-PackagesCheckContract.ps1'
-
-source-media-cache-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-SourceMediaCache.ps1'
-
-mount-recovery-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-WinMintMountRecovery.ps1'
-
-release-version-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-ReleaseVersion.ps1'
-
-release-inventory-contract:
-    pwsh -NoProfile -File '{{justfile_directory()}}/tests/contract/Test-ReleaseInventory.ps1'
-
-release-contract:
-    just release-version-contract
-    just release-inventory-contract
-
 # Install once: Install-Module -Name PSScriptAnalyzer -Scope CurrentUser
 analyze-powershell:
     pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-ScriptAnalyzerGate.ps1'
-
-analyze-servicing: analyze-powershell
 
 # Wipe outs first: AOT can leave a stale Supervisor.exe that omits new string/code paths (e.g. network.wait).
 # (dotnet publish on this SDK rejects --no-incremental.)
@@ -131,12 +103,15 @@ exclude-scratch ISO="":
 # Does not start Apply. If this still fails: close Explorer on that path, then reboot.
 # Recipe body is already pwsh -Command (windows-shell) — do not nest another -Command or $vars vanish.
 discard-stale-mount:
-    $env:WINMINT_SERVICING_WORK = Join-Path $env:ProgramData 'WinMint\Servicing'; . '{{justfile_directory()}}/servicing/Resolve-WinMintMount.ps1'; $held = Enter-WinMintImageServicingLock; try { Resolve-WinMintStaleMount | ConvertTo-Json -Compress } finally { Exit-WinMintImageServicingLock $held }
+    $env:WINMINT_SERVICING_WORK = Join-Path $env:ProgramData 'WinMint\Servicing'; \
+    . '{{justfile_directory()}}/servicing/Resolve-WinMintMount.ps1'; \
+    $held = Enter-WinMintImageServicingLock; \
+    try { Resolve-WinMintStaleMount | ConvertTo-Json -Compress } finally { Exit-WinMintImageServicingLock $held }
 
 # Artifact hygiene under .scratch (or root=…). Also runs after smoke / host-apply / Cli build with -SkipIfBusy.
 # Nuclear: just wipe-scratch
 clean-artifacts root=".scratch" keep="1" workdirs="1" days="14":
-    $root = '{{root}}'; if (-not [System.IO.Path]::IsPathRooted($root)) { $root = Join-Path '{{justfile_directory()}}' $root }; pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-ArtifactHygiene.ps1' -Root $root -KeepIso {{keep}} -KeepWorkDirs {{workdirs}} -MaxAgeDays {{days}}
+    pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-ArtifactHygiene.ps1' -Root ([IO.Path]::GetFullPath('{{root}}', '{{justfile_directory()}}')) -KeepIso {{keep}} -KeepWorkDirs {{workdirs}} -MaxAgeDays {{days}}
 
 wipe-scratch:
     pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-ArtifactHygiene.ps1' -Root (Join-Path '{{justfile_directory()}}' '.scratch') -Wipe
@@ -149,12 +124,14 @@ watch-apply WORK="":
 # Maintainer Apply (DISM hours). Cli verb is build.
 # Prereq: just publish-provisioning. INCLUDE_SMOKE_STUBS=true → --include-smoke-stubs.
 apply-maintainer ISO WORK PROFILE="samples/smoke.profile.json" INCLUDE_SMOKE_STUBS="false":
-    Write-Host 'Maintainer Apply can take multiple hours (DISM I/O). Prefer just check day-to-day.'; $stubs = @(); if ('{{INCLUDE_SMOKE_STUBS}}' -eq 'true') { $stubs = @('--include-smoke-stubs') }; Set-Location '{{justfile_directory()}}'; $args = @('build', '{{PROFILE}}', '--iso', '{{ISO}}', '--work', '{{WORK}}', '--package-audit-strict') + $stubs; & pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-WinMintCli.ps1' -- @args; exit $LASTEXITCODE
+    @Write-Host 'Maintainer Apply can take multiple hours (DISM I/O). Prefer just check day-to-day.'
+    pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-WinMintCli.ps1' -- build '{{PROFILE}}' --iso '{{ISO}}' --work '{{WORK}}' --package-audit-strict {{ if INCLUDE_SMOKE_STUBS == "true" { "--include-smoke-stubs" } else { "" } }}
 
 # Smoke Apply intent: Test lane + real FirstLogon packages (Nilesoft / winget tenure).
 # Always --include-wsl-platform (Hyper-V mocks; no nested virt). Stubs+plumbing: INCLUDE_SMOKE_STUBS=true.
 apply-smoke-maintainer ISO WORK PROFILE INCLUDE_SMOKE_STUBS="false":
-    Write-Host 'Smoke Apply (packages on; WSL platform mocked). Prefer just check day-to-day.'; $extra = @('--include-wsl-platform'); if ('{{INCLUDE_SMOKE_STUBS}}' -eq 'true') { $extra += @('--include-smoke-stubs', '--smoke-plumbing') }; Set-Location '{{justfile_directory()}}'; $args = @('build', '{{PROFILE}}', '--iso', '{{ISO}}', '--work', '{{WORK}}', '--package-audit-strict') + $extra; & pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-WinMintCli.ps1' -- @args; exit $LASTEXITCODE
+    @Write-Host 'Smoke Apply (packages on; WSL platform mocked). Prefer just check day-to-day.'
+    pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Invoke-WinMintCli.ps1' -- build '{{PROFILE}}' --iso '{{ISO}}' --work '{{WORK}}' --package-audit-strict --include-wsl-platform {{ if INCLUDE_SMOKE_STUBS == "true" { "--include-smoke-stubs --smoke-plumbing" } else { "" } }}
 
 # S4 Hyper-V Smoke — not in `just check`. Inner loop: servicing→host-apply; guest-only→smoke-maintainer-skip-apply;
 # assert bar→smoke-assert; boot/handoff integrate→full smoke-maintainer (Assert-ApplyEvidence runs before Hyper-V).
@@ -165,7 +142,7 @@ apply-smoke-maintainer ISO WORK PROFILE INCLUDE_SMOKE_STUBS="false":
 # ONLINE=1: legacy always-on Default Switch (ZDP path).
 # PowerShell: pass ISO as a positional arg only — not ISO=path. NAME=value overrides are not reliable on Windows;
 # use positional WORK WALL MONITOR STALL ONLINE or `smoke-maintainer-monitor` for VMConnect.
-# Usage: just smoke 'C:\Users\yanai\Documents\Windows11_Client_arm64_en-us_26300_9457.iso'
+# Usage: just smoke 'C:\path\to\Windows11_Client_arm64.iso'
 #        just smoke-maintainer .scratch/smoke 180 1 45 0
 smoke ISO WORK=".scratch/smoke" PROFILE="samples/sl7.profile.json" WALL="180" MONITOR="0" STALL="45" ONLINE="0":
     pwsh -NoProfile -NonInteractive -File '{{justfile_directory()}}/tools/vm/Invoke-SmokeRecipe.ps1' -Iso '{{ISO}}' -Work '{{WORK}}' -ProfilePath '{{PROFILE}}' -WallClockMinutes {{WALL}} -StallMinutes {{STALL}} -Monitor '{{MONITOR}}' -OnlineOobe '{{ONLINE}}'
@@ -191,7 +168,7 @@ watch-smoke WORK=".scratch/smoke":
 
 # Attach to just check. Default PATH = .scratch/check-status.json. just check does not spawn this.
 watch-check PATH="":
-    pwsh -NoProfile -NonInteractive -File '{{justfile_directory()}}/tools/host/Watch-Host.ps1' -Kind check -Path '{{PATH}}'
+    pwsh -NoProfile -File '{{justfile_directory()}}/tools/host/Watch-Host.ps1' -Kind check -Path '{{PATH}}'
 
 # Acceptance-fact bar only (fixtures / pulled evidence). No Apply, no Hyper-V.
 smoke-assert EVIDENCE:
@@ -215,17 +192,6 @@ host-apply-assert WORK=".scratch/sl7-build":
 # Usage: just prepared-media-acceptance 'C:\path\Source.iso'
 prepared-media-acceptance SOURCE_ISO:
     pwsh -NoProfile -File '{{justfile_directory()}}/tools/apply/Invoke-WarmMediaAcceptance.ps1' -SourceIso '{{SOURCE_ISO}}'
-
-warm-media-acceptance SOURCE_ISO:
-    just prepared-media-acceptance '{{SOURCE_ISO}}'
-
-# Prepared-media Apply timings (elevated, Source ISO, not in `just check`)
-# Usage: just bench-prepared-media 'C:\path\Source.iso' 'C:\path\to\baseline'
-bench-prepared-media SOURCE_ISO BASELINE="":
-    pwsh -NoProfile -File '{{justfile_directory()}}/tools/bench/Measure-WarmMedia.ps1' -SourceIso '{{SOURCE_ISO}}' -BaselineWorktree '{{BASELINE}}'
-
-bench-warm-media SOURCE_ISO BASELINE="":
-    just bench-prepared-media '{{SOURCE_ISO}}' '{{BASELINE}}'
 
 # Wipe-lane assert only (fails on Test evidence).
 primary-gate-assert WORK="":

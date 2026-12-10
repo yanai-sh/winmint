@@ -100,14 +100,14 @@ function primaryGateWrapper(origin, searchParams) {
     "  throw 'Usage: irm ''https://winmint.yanai.sh/primary-gate?SourceIso=C:\\path\\to\\source.iso&ProfilePath=samples\\sl7.profile.json'' | iex'",
     "}",
     `$bootstrap = Invoke-RestMethod -UseBasicParsing -Uri '${bootstrapUrl}'`,
-    "$args = @{",
+    "$forwardArgs = @{",
     ...bakedForwardArgs(searchParams, {
       PrimaryGate: true,
       SourceIso: sourceIso ?? "",
       ProfilePath: profilePath,
     }),
     "}",
-    "& ([scriptblock]::Create($bootstrap)) @args",
+    "& ([scriptblock]::Create($bootstrap)) @forwardArgs",
     "",
   ];
   return lines.join("\n");
@@ -122,14 +122,14 @@ function validateWrapper(origin, searchParams) {
     "#Requires -Version 5.1",
     "$ErrorActionPreference = 'Stop'",
     `$bootstrap = Invoke-RestMethod -UseBasicParsing -Uri '${bootstrapUrl}'`,
-    "$args = @{",
+    "$forwardArgs = @{",
     ...bakedForwardArgs(searchParams, {
       Headless: true,
       ValidateOnly: true,
       ProfilePath: profilePath,
     }),
     "}",
-    "& ([scriptblock]::Create($bootstrap)) @args",
+    "& ([scriptblock]::Create($bootstrap)) @forwardArgs",
     "",
   ];
   return lines.join("\n");

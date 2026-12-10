@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class BuildPlanPlanTests
+public sealed class BuildPlanPlanTests
 {
     [Fact]
     public void Parse_local_autologon_without_password_fails()

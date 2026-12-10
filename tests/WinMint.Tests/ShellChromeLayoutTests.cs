@@ -3,7 +3,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class ShellChromeLayoutTests
+public sealed class ShellChromeLayoutTests
 {
     [Fact]
     public void Start_pins_json_contains_explorer_settings_and_terminal()

@@ -6,7 +6,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class ShellTenureTests
+public sealed class ShellTenureTests
 {
     [Fact]
     public async Task Shell_Show_is_recorded_before_settle_begins()
@@ -261,8 +261,20 @@ public class ShellTenureTests
         Assert.True(abandoner.Join(TimeSpan.FromSeconds(5)));
         Assert.True(ownedByAbandoner);
 
-        using IDisposable? recovered = ShellTenureEntry.TryAcquireSingleInstance(mutexName);
-        Assert.NotNull(recovered);
+        // Thread.Join can return before the OS thread teardown marks the kernel mutex abandoned.
+        IDisposable? recovered = null;
+        long deadline = Environment.TickCount64 + 5_000;
+        while (recovered is null && Environment.TickCount64 < deadline)
+        {
+            recovered = ShellTenureEntry.TryAcquireSingleInstance(mutexName);
+            if (recovered is null)
+            {
+                Thread.Yield();
+            }
+        }
+
+        using IDisposable? recoveredLease = recovered;
+        Assert.NotNull(recoveredLease);
 
         IDisposable? contenderLease = null;
         Thread contender = new(() => contenderLease = ShellTenureEntry.TryAcquireSingleInstance(mutexName));

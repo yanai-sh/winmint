@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 #requires -RunAsAdministrator
 <#
 .SYNOPSIS
@@ -24,7 +24,12 @@ if (Test-Path -LiteralPath 'variable:PSNativeCommandUseErrorActionPreference') {
 
 if ($PSVersionTable.PSEdition -eq 'Core') {
     Write-Output 'AppX cmdlets via Windows PowerShell 5.1 compatibility.'
-    Import-Module Appx -UseWindowsPowerShell -WarningAction SilentlyContinue
+    $importAppx = @{
+        Name                 = 'Appx'
+        UseWindowsPowerShell = $true
+        WarningAction        = 'SilentlyContinue'
+    }
+    Import-Module @importAppx
 }
 else {
     Import-Module Appx

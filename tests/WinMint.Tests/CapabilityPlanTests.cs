@@ -10,7 +10,7 @@ namespace WinMint.Tests;
 
 /// <summary>Ticket 20 — capabilities / optional features at S1 + S2.</summary>
 [Collection(ElevatedServicingPlanDefinition.Name)]
-public class CapabilityPlanTests
+public sealed class CapabilityPlanTests
 {
     [Fact]
     public void Plan_unknown_capability_fails()
@@ -65,123 +65,82 @@ public class CapabilityPlanTests
         BuildArtifacts plan = PlanWith(
             capabilities: ["App.StepsRecorder~~~~0.0.1.0"],
             features: ["WorkFolders-Client"]);
-        string work = Path.Combine(Path.GetTempPath(), "winmint-s2-cap-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        try
-        {
-            RecordingElevatedPlanRunner runner = new();
-            ServicingRun run = new(
-                SourceIsoPath: Path.Combine(work, "source.iso"),
-                WorkDirectory: work,
-                OutputIsoPath: Path.Combine(work, "out.iso"));
-            File.WriteAllText(run.SourceIsoPath, "iso-stub");
+        using TempDir work = new("winmint-s2-cap");
+        RecordingElevatedPlanRunner runner = new();
+        ServicingRun run = new(
+            SourceIsoPath: work.Combine("source.iso"),
+            WorkDirectory: work.FullPath,
+            OutputIsoPath: work.Combine("out.iso"));
+        File.WriteAllText(run.SourceIsoPath, "iso-stub");
 
-            Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
-                plan,
-                run,
-                runner,
-                TestContext.Current.CancellationToken);
+        Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
+            plan,
+            run,
+            runner,
+            TestContext.Current.CancellationToken);
 
-            Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
-            ServicingStage caps = Assert.Single(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.RemoveCapabilities);
-            Assert.Equal(ImageServicing.HostMountDir, caps.Parameters[StageParams.MountDir]);
-            Assert.Equal(work, caps.Parameters[StageParams.WorkDirectory]);
-            Assert.Equal("capability", caps.Parameters[StageParams.Kind]);
-            Assert.Equal(
-                Path.Combine(work, ServicingWorkspace.PayloadDirectoryName, ServicingWorkspace.CapabilityNamesFileName),
-                caps.Parameters[StageParams.NamesPath]);
-            ServicingStage feats = Assert.Single(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.DisableOptionalFeatures);
-            Assert.Equal(ImageServicing.HostMountDir, feats.Parameters[StageParams.MountDir]);
-            Assert.Equal("feature", feats.Parameters[StageParams.Kind]);
-            Assert.Equal(
-                Path.Combine(work, ServicingWorkspace.PayloadDirectoryName, ServicingWorkspace.FeatureNamesFileName),
-                feats.Parameters[StageParams.NamesPath]);
-            Assert.Equal(
-                ["App.StepsRecorder~~~~0.0.1.0"],
-                JsonSerializer.Deserialize<string[]>(
-                    File.ReadAllBytes(caps.Parameters[StageParams.NamesPath]))!);
-            Assert.Equal(
-                ["WorkFolders-Client"],
-                JsonSerializer.Deserialize<string[]>(
-                    File.ReadAllBytes(feats.Parameters[StageParams.NamesPath]))!);
-        }
-        finally
-        {
-            try
-            {
-                if (Directory.Exists(work))
-                {
-                    Directory.Delete(work, recursive: true);
-                }
-            }
-            catch
-            {
-                // ponytail: temp cleanup best-effort
-            }
-        }
+        Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
+        ServicingStage caps = Assert.Single(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.RemoveCapabilities);
+        Assert.Equal(ImageServicing.HostMountDir, caps.Parameters[StageParams.MountDir]);
+        Assert.Equal(work.FullPath, caps.Parameters[StageParams.WorkDirectory]);
+        Assert.Equal("capability", caps.Parameters[StageParams.Kind]);
+        Assert.Equal(
+            work.Combine(ServicingWorkspace.PayloadDirectoryName, ServicingWorkspace.CapabilityNamesFileName),
+            caps.Parameters[StageParams.NamesPath]);
+        ServicingStage feats = Assert.Single(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.DisableOptionalFeatures);
+        Assert.Equal(ImageServicing.HostMountDir, feats.Parameters[StageParams.MountDir]);
+        Assert.Equal("feature", feats.Parameters[StageParams.Kind]);
+        Assert.Equal(
+            work.Combine(ServicingWorkspace.PayloadDirectoryName, ServicingWorkspace.FeatureNamesFileName),
+            feats.Parameters[StageParams.NamesPath]);
+        Assert.Equal(
+            ["App.StepsRecorder~~~~0.0.1.0"],
+            JsonSerializer.Deserialize<string[]>(
+                File.ReadAllBytes(caps.Parameters[StageParams.NamesPath]))!);
+        Assert.Equal(
+            ["WorkFolders-Client"],
+            JsonSerializer.Deserialize<string[]>(
+                File.ReadAllBytes(feats.Parameters[StageParams.NamesPath]))!);
     }
 
     [Fact]
     public void InvokeServicingPlan_merges_capability_and_feature_side_digests_into_evidence()
     {
-        string work = Path.Combine(Path.GetTempPath(), "winmint-s2-cap-digests-" + Guid.NewGuid().ToString("N"));
-        string logs = Path.Combine(work, "logs");
+        using TempDir work = new("winmint-s2-cap-digests");
+        string logs = work.Combine("logs");
         Directory.CreateDirectory(logs);
-        try
-        {
-            string runPlan = PrepareSuccessfulServicingFinalizer(work);
-            File.WriteAllText(
-                Path.Combine(logs, "digests.json"),
-                """{"removed.capability.App.StepsRecorder~~~~0.0.1.0":"Absent","removed.capability.WMIC~~~~":"Absent","disabled.feature.WorkFolders-Client":"Disabled"}""");
+        string runPlan = PrepareSuccessfulServicingFinalizer(work.FullPath);
+        File.WriteAllText(
+            Path.Combine(logs, "digests.json"),
+            """{"removed.capability.App.StepsRecorder~~~~0.0.1.0":"Absent","removed.capability.WMIC~~~~":"Absent","disabled.feature.WorkFolders-Client":"Disabled"}""");
 
-            ProcessStartInfo psi = new()
-            {
-                FileName = "pwsh",
-                ArgumentList = { "-NoProfile", "-File", runPlan, "-WorkDirectory", work },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            psi.Environment["ProgramData"] = Path.Combine(work, "programdata");
-            using Process p = Process.Start(psi) ?? throw new InvalidOperationException("pwsh failed to start");
-            string stdout = p.StandardOutput.ReadToEnd();
-            string stderr = p.StandardError.ReadToEnd();
-            Assert.True(p.WaitForExit(60_000), "Invoke-ServicingPlan timed out");
-            Assert.True(p.ExitCode == 0, $"exit={p.ExitCode}\nstdout={stdout}\nstderr={stderr}");
-
-            string digestPath = Path.Combine(work, "logs", "digests.json");
-            Assert.True(File.Exists(digestPath), "expected digests.json");
-            string json = File.ReadAllText(digestPath);
-            Assert.Contains("removed.capability.App.StepsRecorder~~~~0.0.1.0", json, StringComparison.Ordinal);
-            Assert.Contains("removed.capability.WMIC~~~~", json, StringComparison.Ordinal);
-            Assert.Contains("disabled.feature.WorkFolders-Client", json, StringComparison.Ordinal);
-            Assert.Contains("\"Absent\"", json, StringComparison.Ordinal);
-            Assert.Contains("\"Disabled\"", json, StringComparison.Ordinal);
-        }
-        finally
+        ProcessStartInfo psi = new()
         {
-            TryDelete(work);
-        }
-    }
+            FileName = "pwsh",
+            ArgumentList = { "-NoProfile", "-File", runPlan, "-WorkDirectory", work.FullPath },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.Environment["ProgramData"] = work.Combine("programdata");
+        using Process p = Process.Start(psi) ?? throw new InvalidOperationException("pwsh failed to start");
+        string stdout = p.StandardOutput.ReadToEnd();
+        string stderr = p.StandardError.ReadToEnd();
+        Assert.True(p.WaitForExit(60_000), "Invoke-ServicingPlan timed out");
+        Assert.True(p.ExitCode == 0, $"exit={p.ExitCode}\nstdout={stdout}\nstderr={stderr}");
 
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch
-        {
-            // ponytail: best-effort temp cleanup
-        }
+        string digestPath = work.Combine("logs", "digests.json");
+        Assert.True(File.Exists(digestPath), "expected digests.json");
+        string json = File.ReadAllText(digestPath);
+        Assert.Contains("removed.capability.App.StepsRecorder~~~~0.0.1.0", json, StringComparison.Ordinal);
+        Assert.Contains("removed.capability.WMIC~~~~", json, StringComparison.Ordinal);
+        Assert.Contains("disabled.feature.WorkFolders-Client", json, StringComparison.Ordinal);
+        Assert.Contains("\"Absent\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"Disabled\"", json, StringComparison.Ordinal);
     }
 
     private static BuildArtifacts PlanWith(string[] capabilities, string[] features)

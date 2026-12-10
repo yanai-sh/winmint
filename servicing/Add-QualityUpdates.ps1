@@ -12,7 +12,7 @@ param(
 . (Join-Path $PSScriptRoot 'Resolve-WinMintQualityUpdate.ps1')
 . (Join-Path $PSScriptRoot 'Save-WinMintDigestMap.ps1')
 . (Join-Path $PSScriptRoot 'Write-WinMintApplyEvent.ps1')
-. (Join-Path $PSScriptRoot '..\tools\host\Write-WinMintHostProgress.ps1')
+. (Join-Path $PSScriptRoot 'Write-ServicingProgress.ps1')
 
 function Write-QualityEvidence {
     param($State)
@@ -22,49 +22,6 @@ function Write-QualityEvidence {
         'lcu.ubrAfter'  = [string]$State.UbrAfter
         'lcu.sha256'    = [string]$State.Sha256
         'lcu.skipped'   = $(if ($State.Skipped) { 'true' } else { 'false' })
-    }
-}
-
-function Get-WinMintHeartbeatSha256 {
-    param([Parameter(Mandatory)] [string] $Path)
-    $sha256 = [Security.Cryptography.SHA256]::Create()
-    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        $buffer = New-Object byte[] (8MB)
-        $total = $stream.Length
-        if ($total -le 0) { throw "quality hash empty: $Path" }
-        $done = [int64]0
-        $mark = [int64]256MB
-        $sum0 = ("quality hash 0% 0/{0:n0} MB" -f ($total / 1MB))
-        Write-Output $sum0
-        if ((Get-Command Write-WinMintApplyEvent -ErrorAction SilentlyContinue) -and $WorkDirectory) {
-            Write-WinMintApplyEvent -Path (Join-Path $WorkDirectory 'apply-events.jsonl') -Kind 'proof' `
-                -Opcode 'AddQualityUpdates' -Label 'quality-hash' -Percent 0 -Summary $sum0
-        }
-        Write-WinMintHostProgress -Activity 'quality hash' -Status ("0/{0:n0} MB" -f ($total / 1MB)) -PercentComplete 0
-        while (($n = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-            $null = $sha256.TransformBlock($buffer, 0, $n, $null, 0)
-            $done += $n
-            if ($done -ge $mark -or $done -eq $total) {
-                $pct = [math]::Floor(100.0 * $done / $total)
-                $sum = ("quality hash {0}% {1:n0}/{2:n0} MB" -f $pct, ($done / 1MB), ($total / 1MB))
-                Write-Output $sum
-                if ((Get-Command Write-WinMintApplyEvent -ErrorAction SilentlyContinue) -and $WorkDirectory) {
-                    Write-WinMintApplyEvent -Path (Join-Path $WorkDirectory 'apply-events.jsonl') -Kind 'proof' `
-                        -Opcode 'AddQualityUpdates' -Label 'quality-hash' -Percent $pct -Summary $sum
-                }
-                Write-WinMintHostProgress -Activity 'quality hash' -Status ("{0:n0}/{1:n0} MB" -f ($done / 1MB), ($total / 1MB)) -PercentComplete ([int]$pct)
-                while ($mark -le $done) { $mark += 256MB }
-            }
-        }
-        $empty = New-Object byte[] 0
-        $null = $sha256.TransformFinalBlock($empty, 0, 0)
-        Write-WinMintHostProgress -Activity 'quality hash' -Completed
-        return ([BitConverter]::ToString($sha256.Hash)).Replace('-', '').ToLowerInvariant()
-    }
-    finally {
-        $stream.Dispose()
-        $sha256.Dispose()
     }
 }
 

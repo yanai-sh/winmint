@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class HostCompileLaneTests
+public sealed class HostCompileLaneTests
 {
     [Theory]
     [InlineData(ImageQualityLane.Test, PackageStrictOverride.FromLane, false)]

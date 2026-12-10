@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 
 namespace WinMint.WinPeApply;
@@ -60,34 +59,15 @@ internal static class ImageFit
     private static bool TryDismBytes(string wim, out long bytes)
     {
         bytes = 0;
-        using Process? process = Process.Start(new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.SystemDirectory, "dism.exe"),
-            Arguments = "/English /Get-WimInfo /Index:1 /WimFile:\"" + wim + "\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-        });
-        if (process is null)
-        {
-            return false;
-        }
-
-        string output = process.StandardOutput.ReadToEnd();
-        if (!process.WaitForExit(120_000))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-            }
-
-            return false;
-        }
-
-        return process.ExitCode == 0 && TryParseDismSize(output, out bytes);
+        WinPeProcessResult result = WinPeProcessRunner.Run(
+            Path.Combine(Environment.SystemDirectory, "dism.exe"),
+            "/English /Get-WimInfo /Index:1 /WimFile:\"" + wim + "\"",
+            120_000,
+            captureStandardOutput: true);
+        return result.Started
+            && !result.TimedOut
+            && result.ExitCode == 0
+            && TryParseDismSize(result.StandardOutput, out bytes);
     }
 
     private static bool TryVolumeBytes(string letter, out long bytes)

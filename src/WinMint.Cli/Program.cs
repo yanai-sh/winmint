@@ -1,14 +1,12 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 
-using WinMint.Contracts;
 using WinMint.Orchestrator;
 
 namespace WinMint.Cli;
 
 internal static class Program
 {
-    private static int Main(string[] args)
+    private static Task<int> Main(string[] args)
     {
         Argument<FileInfo> profileArgument = new("profile")
         {
@@ -43,104 +41,40 @@ internal static class Program
             Description = "install.wim index (default: 3 = Windows 11 Pro on consumer multi-edition ISOs).",
         };
 
-        Option<string> imageQualityOption = new("--image-quality")
-        {
-            Description = "Image quality lane: Test (default) or Release.",
-            DefaultValueFactory = _ => "Test",
-        };
-
-        Option<string?> imageArchitectureOption = new("--image-architecture")
-        {
-            Description = "Target image CPU architecture for package validation (default arm64).",
-        };
-
-        Option<bool> packageAuditStrictOption = new("--package-audit-strict")
-        {
-            Description = "Fail closed when native ARM64 audit finds x64/emulated winget GUI binaries.",
-        };
-
-        Option<bool> packageStrictOption = new("--package-strict")
-        {
-            Description = "Force package jobs fail closed; otherwise Test is best-effort and Release is strict.",
-        };
-
-        Option<bool> includeSmokeStubsOption = new("--include-smoke-stubs")
-        {
-            Description = "Include smoke.stub.* FirstLogon jobs (Smoke/acceptance harness). Default off.",
-        };
-
-        Option<bool> smokePlumbingOption = new("--smoke-plumbing")
-        {
-            Description =
-                "Smoke plumbing: omit outbound package jobs and requiresNetwork=false. Requires --include-smoke-stubs; Test lane only.",
-        };
-
-        Option<bool> includeWslPlatformOption = new("--include-wsl-platform")
-        {
-            Description =
-                "Plan wsl.platform (Hyper-V Smoke mocks it). No stubs; no real WSL distro install required.",
-        };
-
-        Option<bool> includeUsbMediaOption = new("--include-usb-media")
-        {
-            Description = "Plan PublishUsbMedia and write usb-media.json. Default off.",
-        };
+        ComposeCommandOptions compose = new();
 
         Command validateCommand = new("validate", "Parse and plan a Profile; write nothing.")
         {
             profileArgument,
-            imageQualityOption,
-            imageArchitectureOption,
-            packageAuditStrictOption,
-            packageStrictOption,
-            includeSmokeStubsOption,
-            smokePlumbingOption,
-            includeWslPlatformOption,
-            includeUsbMediaOption,
         };
+        compose.AddTo(validateCommand);
         validateCommand.SetAction(parseResult =>
         {
-            FileInfo profilePath = parseResult.GetValue(profileArgument)!;
-            return RunValidate(
-                profilePath,
-                parseResult.GetValue(imageQualityOption)!,
-                parseResult.GetValue(imageArchitectureOption),
-                parseResult.GetValue(packageAuditStrictOption),
-                ParsePackageStrictOverride(parseResult, packageStrictOption),
-                parseResult.GetValue(includeSmokeStubsOption),
-                parseResult.GetValue(smokePlumbingOption),
-                parseResult.GetValue(includeWslPlatformOption),
-                parseResult.GetValue(includeUsbMediaOption));
+            if (!compose.TryBind(parseResult, out HostComposeOptions options, out int exit))
+            {
+                return exit;
+            }
+
+            return CliCommandHandlers.RunValidate(parseResult.GetValue(profileArgument)!, options);
         });
 
         Command planCommand = new("plan", "Parse and plan a Profile; emit plan artifacts.")
         {
             profileArgument,
             outOption,
-            imageQualityOption,
-            imageArchitectureOption,
-            packageAuditStrictOption,
-            packageStrictOption,
-            includeSmokeStubsOption,
-            smokePlumbingOption,
-            includeWslPlatformOption,
-            includeUsbMediaOption,
         };
+        compose.AddTo(planCommand);
         planCommand.SetAction(parseResult =>
         {
-            FileInfo profilePath = parseResult.GetValue(profileArgument)!;
-            DirectoryInfo outDir = parseResult.GetValue(outOption)!;
-            return RunPlan(
-                profilePath,
-                outDir,
-                parseResult.GetValue(imageQualityOption)!,
-                parseResult.GetValue(imageArchitectureOption),
-                parseResult.GetValue(packageAuditStrictOption),
-                ParsePackageStrictOverride(parseResult, packageStrictOption),
-                parseResult.GetValue(includeSmokeStubsOption),
-                parseResult.GetValue(smokePlumbingOption),
-                parseResult.GetValue(includeWslPlatformOption),
-                parseResult.GetValue(includeUsbMediaOption));
+            if (!compose.TryBind(parseResult, out HostComposeOptions options, out int exit))
+            {
+                return exit;
+            }
+
+            return CliCommandHandlers.RunPlan(
+                parseResult.GetValue(profileArgument)!,
+                parseResult.GetValue(outOption)!,
+                options);
         });
 
         Command buildCommand = new("build", "Plan a Profile and apply ImageServicing (one elevated Invoke-ServicingPlan).")
@@ -150,42 +84,39 @@ internal static class Program
             workOption,
             outIsoOption,
             wimIndexOption,
-            imageQualityOption,
-            imageArchitectureOption,
-            packageAuditStrictOption,
-            packageStrictOption,
-            includeSmokeStubsOption,
-            smokePlumbingOption,
-            includeWslPlatformOption,
-            includeUsbMediaOption,
         };
-        buildCommand.SetAction(async parseResult =>
+        compose.AddTo(buildCommand);
+        buildCommand.SetAction(async (parseResult, ct) =>
         {
-            FileInfo profilePath = parseResult.GetValue(profileArgument)!;
             FileInfo iso = parseResult.GetValue(isoOption)!;
             DirectoryInfo work = parseResult.GetValue(workOption)!;
             FileInfo? outIso = parseResult.GetValue(outIsoOption);
             int? wimIndex = parseResult.GetValue(wimIndexOption);
-            return await RunBuildAsync(
-                profilePath,
-                iso,
-                work,
-                outIso,
-                wimIndex,
-                parseResult.GetValue(imageQualityOption)!,
-                parseResult.GetValue(imageArchitectureOption),
-                parseResult.GetValue(packageAuditStrictOption),
-                ParsePackageStrictOverride(parseResult, packageStrictOption),
-                parseResult.GetValue(includeSmokeStubsOption),
-                parseResult.GetValue(smokePlumbingOption),
-                parseResult.GetValue(includeWslPlatformOption),
-                parseResult.GetValue(includeUsbMediaOption));
+            if (!compose.TryBind(
+                    parseResult,
+                    out HostComposeOptions options,
+                    out int exit,
+                    sourceIsoPath: iso.FullName,
+                    workDirectory: work.FullName,
+                    outputIsoPath: outIso?.FullName,
+                    wimIndex: wimIndex))
+            {
+                return exit;
+            }
+
+            return await CliCommandHandlers.RunBuildAsync(
+                    parseResult.GetValue(profileArgument)!,
+                    work,
+                    options,
+                    ct)
+                .ConfigureAwait(false);
         });
+
         Command packagesCheckCommand = new(
             "packages-check",
             "Refresh the live ARM64 package catalog proof.");
         packagesCheckCommand.SetAction(
-            async (_, ct) => await RunPackagesCheckAsync(ct).ConfigureAwait(false));
+            async (_, ct) => await CliCommandHandlers.RunPackagesCheckAsync(ct).ConfigureAwait(false));
 
         Option<DirectoryInfo> emitOutOption = new("--out", "-o")
         {
@@ -199,10 +130,7 @@ internal static class Program
             emitOutOption,
         };
         emitDefaultsCommand.SetAction(parseResult =>
-        {
-            DirectoryInfo outDir = parseResult.GetValue(emitOutOption)!;
-            return RunEmitDefaults(outDir);
-        });
+            CliCommandHandlers.RunEmitDefaults(parseResult.GetValue(emitOutOption)!));
 
         Option<DirectoryInfo> packOutOption = new("--out", "-o")
         {
@@ -215,31 +143,21 @@ internal static class Program
         {
             profileArgument,
             packOutOption,
-            imageQualityOption,
-            imageArchitectureOption,
-            packageAuditStrictOption,
-            packageStrictOption,
-            includeSmokeStubsOption,
-            smokePlumbingOption,
-            includeWslPlatformOption,
-            includeUsbMediaOption,
         };
+        compose.AddTo(packCommand);
         packCommand.SetAction(parseResult =>
         {
-            FileInfo profilePath = parseResult.GetValue(profileArgument)!;
-            DirectoryInfo outDir = parseResult.GetValue(packOutOption)!;
-            return RunPack(
-                profilePath,
-                outDir,
-                parseResult.GetValue(imageQualityOption)!,
-                parseResult.GetValue(imageArchitectureOption),
-                parseResult.GetValue(packageAuditStrictOption),
-                ParsePackageStrictOverride(parseResult, packageStrictOption),
-                parseResult.GetValue(includeSmokeStubsOption),
-                parseResult.GetValue(smokePlumbingOption),
-                parseResult.GetValue(includeWslPlatformOption),
-                parseResult.GetValue(includeUsbMediaOption));
+            if (!compose.TryBind(parseResult, out HostComposeOptions options, out int exit))
+            {
+                return exit;
+            }
+
+            return CliCommandHandlers.RunPack(
+                parseResult.GetValue(profileArgument)!,
+                parseResult.GetValue(packOutOption)!,
+                options);
         });
+
         RootCommand root = new("WinMint — Profile plan and ImageServicing build")
         {
             validateCommand,
@@ -250,369 +168,28 @@ internal static class Program
             emitDefaultsCommand,
         };
 
-        return root.Parse(args).Invoke();
-    }
-
-    private static int RunPack(
-        FileInfo profilePath,
-        DirectoryInfo outDir,
-        string imageQuality,
-        string? imageArchitecture,
-        bool packageAuditStrict,
-        PackageStrictOverride packageStrict,
-        bool includeSmokeStubs,
-        bool smokePlumbing,
-        bool includeWslPlatform,
-        bool includeUsbMedia)
-    {
-        if (!TryParseImageQuality(imageQuality, out ImageQualityLane lane, out int exit))
-        {
-            return exit;
-        }
-
-        if (!TryLoadPlan(
-                profilePath,
-                out HostPlan? plan,
-                out Profile? profile,
-                out exit,
-                new HostComposeOptions(
-                    ImageQuality: lane,
-                    ImageArchitecture: imageArchitecture,
-                    PackageAuditStrict: packageAuditStrict,
-                    PackageStrict: packageStrict,
-                    IncludeSmokeStubs: includeSmokeStubs,
-                    SmokePlumbing: smokePlumbing,
-                    IncludeWslPlatform: includeWslPlatform,
-                    IncludeUsbMedia: includeUsbMedia)))
-        {
-            return exit;
-        }
-
-        string? passwordSource = Path.GetDirectoryName(Path.GetFullPath(profilePath.FullName));
-        Result<StationPackResult, Failure> packed =
-            HostCompile.ExportStationPack(plan!, profile!, outDir.FullName, passwordSource);
-        if (!packed.IsOk)
-        {
-            WriteErr($"{packed.Error.Code}: {packed.Error.Message}");
-            return 1;
-        }
-
-        WriteOut($"Wrote Station pack to {packed.Value.Directory} (Apply Profile: {packed.Value.ProfilePath})");
-        WritePlanHonesty(plan!.Review);
-        return 0;
-    }
-
-    private static int RunEmitDefaults(DirectoryInfo outDir)
-    {
-        HostDmaSettleSnapshot dma = HostDmaSettle.Capture();
-        Result<CuratedEmitResult, Failure> emitted = CuratedDefaults.TryEmit(
-            outDir.FullName,
-            new DmaSettleTarget(
-                dma.Locale,
-                dma.GeoId,
-                dma.TimeZoneId,
-                dma.LocationServicesEnabled));
-        if (!emitted.IsOk)
-        {
-            WriteErr($"{emitted.Error.Code}: {emitted.Error.Message}");
-            return 1;
-        }
-
-        WriteOut($"Wrote curated Profile {emitted.Value.ProfilePath} (bootstrap password: {emitted.Value.PasswordPath})");
-        return 0;
-    }
-
-    private static async Task<int> RunPackagesCheckAsync(CancellationToken ct)
-    {
-        string toolkitRoot;
-        try
-        {
-            toolkitRoot = ToolkitRoot.FindRoot("config", "packages.json");
-        }
-        catch (DirectoryNotFoundException ex)
-        {
-            WriteErr($"packages.proof.toolkitMissing: {ex.Message}");
-            return 1;
-        }
-
-        Result<PackagesProofRefreshResult, Failure> refreshed =
-            await PackagesProof.RefreshAsync(toolkitRoot, ct).ConfigureAwait(false);
-        if (!refreshed.IsOk)
-        {
-            WriteErr($"{refreshed.Error.Code}: {refreshed.Error.Message}");
-            return 1;
-        }
-
-        WriteOut($"Refreshed {refreshed.Value.EntryCount} package proofs: {refreshed.Value.ProofPath}");
-        return 0;
-    }
-
-    private static int RunValidate(
-        FileInfo profilePath,
-        string imageQuality,
-        string? imageArchitecture,
-        bool packageAuditStrict,
-        PackageStrictOverride packageStrict,
-        bool includeSmokeStubs,
-        bool smokePlumbing,
-        bool includeWslPlatform,
-        bool includeUsbMedia)
-    {
-        if (!TryParseImageQuality(imageQuality, out ImageQualityLane lane, out int exit))
-        {
-            return exit;
-        }
-
-        if (!TryLoadPlan(
-                profilePath,
-                out _,
-                out _,
-                out exit,
-                new HostComposeOptions(
-                    ImageQuality: lane,
-                    ImageArchitecture: imageArchitecture,
-                    PackageAuditStrict: packageAuditStrict,
-                    PackageStrict: packageStrict,
-                    IncludeSmokeStubs: includeSmokeStubs,
-                    SmokePlumbing: smokePlumbing,
-                    IncludeWslPlatform: includeWslPlatform,
-                    IncludeUsbMedia: includeUsbMedia)))
-        {
-            return exit;
-        }
-
-        WriteOut("Profile OK; plan OK.");
-        return 0;
-    }
-
-    private static int RunPlan(
-        FileInfo profilePath,
-        DirectoryInfo outDir,
-        string imageQuality,
-        string? imageArchitecture,
-        bool packageAuditStrict,
-        PackageStrictOverride packageStrict,
-        bool includeSmokeStubs,
-        bool smokePlumbing,
-        bool includeWslPlatform,
-        bool includeUsbMedia)
-    {
-        if (!TryParseImageQuality(imageQuality, out ImageQualityLane lane, out int exit))
-        {
-            return exit;
-        }
-
-        if (!TryLoadPlan(
-                profilePath,
-                out HostPlan? plan,
-                out _,
-                out exit,
-                new HostComposeOptions(
-                    ImageQuality: lane,
-                    ImageArchitecture: imageArchitecture,
-                    PackageAuditStrict: packageAuditStrict,
-                    PackageStrict: packageStrict,
-                    IncludeSmokeStubs: includeSmokeStubs,
-                    SmokePlumbing: smokePlumbing,
-                    IncludeWslPlatform: includeWslPlatform,
-                    IncludeUsbMedia: includeUsbMedia)))
-        {
-            return exit;
-        }
-
-        Result<Unit, Failure> exported = HostCompile.ExportPlan(plan!, outDir.FullName);
-        if (!exported.IsOk)
-        {
-            WriteErr($"{exported.Error.Code}: {exported.Error.Message}");
-            return 1;
-        }
-        WriteOut($"Wrote plan artifacts to {outDir.FullName}");
-        WritePlanHonesty(plan!.Review);
-        return 0;
-    }
-
-    private static async Task<int> RunBuildAsync(
-        FileInfo profilePath,
-        FileInfo iso,
-        DirectoryInfo work,
-        FileInfo? outIso,
-        int? wimIndex,
-        string imageQuality,
-        string? imageArchitecture,
-        bool packageAuditStrict,
-        PackageStrictOverride packageStrict,
-        bool includeSmokeStubs,
-        bool smokePlumbing,
-        bool includeWslPlatform,
-        bool includeUsbMedia)
-    {
-        if (!TryParseImageQuality(imageQuality, out ImageQualityLane lane, out int exit))
-        {
-            return exit;
-        }
-
-        Result<HostComposition, HostComposeError> composed = await HostCompile.ComposeFileAsync(
-                profilePath.FullName,
-                new HostComposeOptions(
-                    SourceIsoPath: iso.FullName,
-                    ImageQuality: lane,
-                    WorkDirectory: work.FullName,
-                    OutputIsoPath: outIso?.FullName,
-                    WimIndex: wimIndex,
-                    PackageStrict: packageStrict,
-                    PackageAuditStrict: packageAuditStrict,
-                    IncludeSmokeStubs: includeSmokeStubs,
-                    SmokePlumbing: smokePlumbing,
-                    IncludeWslPlatform: includeWslPlatform,
-                    IncludeUsbMedia: includeUsbMedia,
-                    ImageArchitecture: imageArchitecture))
-            .ConfigureAwait(false);
-        if (!composed.IsOk)
-        {
-            if (composed.Error.Documents is { } documents)
-            {
-                foreach (DocumentError issue in documents)
-                {
-                    string pathSuffix = issue.Path is null ? "" : $" ({issue.Path})";
-                    WriteErr($"{issue.Code}: {issue.Message}{pathSuffix}");
-                }
-            }
-            else
-            {
-                WriteErr($"{composed.Error.Code}: {composed.Error.Message}");
-            }
-            WriteErr($"Work directory preserved: {work.FullName}");
-            return 1;
-        }
-
-        HostComposition composition = composed.Value;
-        if (composition.Review.ImageQuality == ImageQualityLane.Release)
-        {
-            WriteErr("ImageQuality=Release uses compression=max + cleanup=full — prefer Test for iterative builds. The Output ISO is unstable. Do not write it to USB or install from it.");
-        }
-
-        WritePlanHonesty(composition.Review);
-
-        Result<ImageEvidence, Failure> applied =
-            await HostCompile.ApplyAsync(
-                    composition,
-                    new PwshElevatedPlanRunner(OnApplyProgress))
-                .ConfigureAwait(false);
-        if (!applied.IsOk)
-        {
-            WriteErr($"{applied.Error.Code}: {applied.Error.Message}");
-            WriteErr($"Work directory preserved: {work.FullName}");
-            return 1;
-        }
-
-        WriteOut($"Image OK: {applied.Value.OutputIsoPath}");
-        WriteErr("Output ISO is unstable. Do not write it to USB. Do not boot it. Do not install from it. Live posture: post-install/Apply-LivePosture.ps1.");
-        WriteOut($"Shell stamp: {applied.Value.ShellStampTargetPath}");
-        WriteOut($"Lane: {applied.Value.Lane}");
-        return 0;
+        return root.Parse(args).InvokeAsync();
     }
 
     internal static PackageStrictOverride ParsePackageStrictOverride(
         ParseResult parseResult,
-        Option<bool> option)
-    {
-        OptionResult? result = parseResult.GetResult(option);
-        if (result is null || result.Implicit)
-        {
-            return PackageStrictOverride.FromLane;
-        }
+        Option<bool> option) =>
+        ComposeCommandOptions.ParsePackageStrictOverride(parseResult, option);
 
-        return result.GetValueOrDefault<bool>()
-            ? PackageStrictOverride.Force
-            : PackageStrictOverride.Suppress;
-    }
+    internal static bool TryParseImageQuality(string raw, out ImageQualityLane lane, out int exitCode) =>
+        ComposeCommandOptions.TryParseImageQuality(raw, out lane, out exitCode);
 
-    private static bool TryParseImageQuality(string raw, out ImageQualityLane lane, out int exitCode)
-    {
-        if (Enum.TryParse(raw, true, out lane) && Enum.IsDefined(lane))
-        {
-            exitCode = 0;
-            return true;
-        }
-
-        WriteErr($"Unsupported --image-quality '{raw}' (expected Test|Release).");
-        lane = ImageQualityLane.Test;
-        exitCode = 1;
-        return false;
-    }
-
-    private static bool TryLoadPlan(
+    internal static bool TryLoadPlan(
         FileInfo profilePath,
         out HostPlan? plan,
         out Profile? profile,
         out int exitCode,
-        HostComposeOptions? options = null)
-    {
-        plan = null;
-        profile = null;
-        if (!profilePath.Exists)
-        {
-            WriteErr($"Profile not found: {profilePath.FullName}");
-            exitCode = 1;
-            return false;
-        }
+        HostComposeOptions? options = null) =>
+        CliCommandHandlers.TryLoadPlan(profilePath, out plan, out profile, out exitCode, options);
 
-        Result<Profile, IReadOnlyList<DocumentError>> parsed = ProfileFile.TryLoad(profilePath.FullName);
-        if (!parsed.IsOk)
-        {
-            foreach (DocumentError issue in parsed.Error)
-            {
-                string pathSuffix = issue.Path is null ? "" : $" ({issue.Path})";
-                WriteErr($"{issue.Code}: {issue.Message}{pathSuffix}");
-            }
+    internal static void OnApplyProgress(string line) =>
+        CliCommandHandlers.OnApplyProgress(line);
 
-            exitCode = 1;
-            return false;
-        }
-
-        Result<HostPlan, HostComposeError> planned = HostCompile.PlanDocument(parsed.Value, options);
-        if (!planned.IsOk)
-        {
-            WriteErr($"{planned.Error.Code}: {planned.Error.Message}");
-            exitCode = 1;
-            return false;
-        }
-
-        plan = planned.Value;
-        profile = parsed.Value;
-        exitCode = 0;
-        return true;
-    }
-
-    private static void OnApplyProgress(string line)
-    {
-        if (line.StartsWith("quiet ", StringComparison.Ordinal))
-        {
-            WriteErr(line);
-            return;
-        }
-
-        WriteOut(line);
-    }
-
-    private static void WritePlanHonesty(HostReview review)
-    {
-        WriteOut($"Lane: {review.ImageQuality}");
-        string honesty = review.Honesty;
-        foreach (string line in honesty.Split(["\r\n", "\n"], StringSplitOptions.None))
-        {
-            if (line.StartsWith("Warning:", StringComparison.Ordinal))
-            {
-                WriteErr(line);
-            }
-            else if (line.Length > 0)
-            {
-                WriteOut(line);
-            }
-        }
-    }
-
-    private static void WriteOut(string line) => Console.WriteLine(line);
-
-    private static void WriteErr(string line) => Console.Error.WriteLine(line);
+    internal static void WritePlanHonesty(HostReview review) =>
+        CliCommandHandlers.WritePlanHonesty(review);
 }

@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class WizardDraftCompileTests
+public sealed class WizardDraftCompileTests
 {
     [Fact]
     public void TryCompile_shipping_pins_are_release_and_from_lane()

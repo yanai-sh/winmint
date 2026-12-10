@@ -6,7 +6,7 @@ namespace WinMint.Tests;
 /// Staging copies the published Supervisor as-is. The sibling stamp is a hash of guest source, so a
 /// forgotten republish is stale at any mtime and a clock jump is not.
 /// </summary>
-public class SupervisorFreshnessTests : IDisposable
+public sealed class SupervisorFreshnessTests : IDisposable
 {
     /// <summary>One file, <c>WinMint.Provisioning/Program.cs</c> containing <c>stamp</c>. Shared with Test-SourceStamp.ps1.</summary>
     private const string PinnedDigest = "a628d45f7c32f7f21b081290b3f441b85512d970b677614c6039933f56b0dd21";
@@ -66,6 +66,56 @@ public class SupervisorFreshnessTests : IDisposable
         _ = Source(Path.Combine("bin", "Debug", "Generated.cs"), "generated");
 
         Assert.Equal(PinnedDigest, ImageServicing.ComputeSourceTreeDigest([SourceRoot]));
+    }
+
+    [Fact]
+    public void Digest_tracks_csproj_native_methods_and_embedded_resources()
+    {
+        _ = Source("Program.cs", "stamp");
+        string csprojPath = Source(
+            "WinMint.Provisioning.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <EmbeddedResource Include="Assets\brand.bmp" />
+              </ItemGroup>
+            </Project>
+            """);
+        string nativeMethodsPath = Source("NativeMethods.txt", "CreateProcessW\n");
+        string nativeJsonPath = Source("NativeMethods.json", """{"public":false}""");
+        string resourcePath = Source(Path.Combine("Assets", "brand.bmp"), "bmp-v1");
+        _ = Source(Path.Combine("Assets", "unreferenced.txt"), "ignored-v1");
+
+        string baseline = ImageServicing.ComputeSourceTreeDigest([SourceRoot]);
+        Assert.NotEqual(PinnedDigest, baseline);
+
+        File.WriteAllText(Path.Combine(SourceRoot, "Assets", "unreferenced.txt"), "ignored-v2");
+        Assert.Equal(baseline, ImageServicing.ComputeSourceTreeDigest([SourceRoot]));
+
+        File.WriteAllText(resourcePath, "bmp-v2");
+        string afterResource = ImageServicing.ComputeSourceTreeDigest([SourceRoot]);
+        Assert.NotEqual(baseline, afterResource);
+
+        File.WriteAllText(nativeMethodsPath, "CreateProcessW\nExitWindowsEx\n");
+        string afterNativeTxt = ImageServicing.ComputeSourceTreeDigest([SourceRoot]);
+        Assert.NotEqual(afterResource, afterNativeTxt);
+
+        File.WriteAllText(nativeJsonPath, """{"public":true}""");
+        string afterNativeJson = ImageServicing.ComputeSourceTreeDigest([SourceRoot]);
+        Assert.NotEqual(afterNativeTxt, afterNativeJson);
+
+        File.WriteAllText(
+            csprojPath,
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><Optimize>true</Optimize></PropertyGroup>
+              <ItemGroup>
+                <EmbeddedResource Include="Assets\brand.bmp" />
+              </ItemGroup>
+            </Project>
+            """);
+        string afterCsproj = ImageServicing.ComputeSourceTreeDigest([SourceRoot]);
+        Assert.NotEqual(afterNativeJson, afterCsproj);
     }
 
     [Fact]

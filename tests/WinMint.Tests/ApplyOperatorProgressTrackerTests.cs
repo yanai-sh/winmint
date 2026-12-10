@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ApplyOperatorProgressTrackerTests
+public sealed class ApplyOperatorProgressTrackerTests
 {
     [Fact]
     public void Stage_change_emits_once_skips_idle()

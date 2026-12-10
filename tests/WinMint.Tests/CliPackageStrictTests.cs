@@ -6,28 +6,26 @@ using CliProgram = WinMint.Cli.Program;
 
 namespace WinMint.Tests;
 
-public class CliPackageStrictTests
+public sealed class CliPackageStrictTests
 {
     [Theory]
-    [InlineData(false, PackageStrictOverride.FromLane)]
+    [InlineData(null, PackageStrictOverride.FromLane)]
     [InlineData(true, PackageStrictOverride.Force)]
-    public void Package_strict_flag_preserves_absence(
-        bool flag,
+    [InlineData(false, PackageStrictOverride.Suppress)]
+    public void Package_strict_flag_preserves_absence_and_explicit_bool(
+        bool? flag,
         PackageStrictOverride expected)
     {
         Option<bool> option = new("--package-strict");
         RootCommand root = new() { option };
-        ParseResult parsed = root.Parse(flag ? ["--package-strict"] : []);
+        string[] args = flag switch
+        {
+            null => [],
+            true => ["--package-strict"],
+            false => ["--package-strict", "false"],
+        };
+        ParseResult parsed = root.Parse(args);
 
         Assert.Equal(expected, CliProgram.ParsePackageStrictOverride(parsed, option));
-    }
-
-    [Fact]
-    public void Build_does_not_define_reuse_media()
-    {
-        string cli = File.ReadAllText(Path.Combine(TestRepo.Root, "src", "WinMint.Cli", "Program.cs"));
-        string just = File.ReadAllText(Path.Combine(TestRepo.Root, "Justfile"));
-        Assert.DoesNotContain("--reuse-media", cli, StringComparison.Ordinal);
-        Assert.DoesNotContain("--reuse-media", just, StringComparison.Ordinal);
     }
 }

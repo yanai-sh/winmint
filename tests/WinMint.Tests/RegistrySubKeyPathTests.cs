@@ -7,7 +7,7 @@ namespace WinMint.Tests;
 /// marker — RegCreateKeyEx rejects it with ERROR_BAD_PATHNAME, and .NET surfaces that as IOException.
 /// One such constant shipped in Win32DmaSetupRegion and broke every DMA-enabled FirstLogon.
 /// </summary>
-public partial class RegistrySubKeyPathTests
+public sealed partial class RegistrySubKeyPathTests
 {
     [Fact]
     public void No_registry_subkey_constant_starts_with_a_separator()

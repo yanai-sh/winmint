@@ -1,5 +1,7 @@
 # WinMint documentation overhaul audit
 
+> Status: completed — documentation overhaul executed; preserved for historical audit context.
+
 This file records the pre-overhaul findings. Paths shown as code refer to files retired by the overhaul. Use Git history at cec0644 to read them. The current entry point is the [maintainer guide](../maintainer.md).
 
 The first cuts are the retired ISO flashing decision, the documentation and tests for a future SignPath pipeline, and the Cursor prompts that point at deleted design files. Rebuild the remaining guidance around three workflows that have different evidence: Live posture on stock Windows, Output ISO acceptance in Hyper-V, and product-owned USB development.

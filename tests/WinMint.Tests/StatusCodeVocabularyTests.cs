@@ -6,7 +6,7 @@ namespace WinMint.Tests;
 /// Status codes and evidence phases are one vocabulary (CONTRACTS): dotted <c>area.token</c>, every
 /// segment camelCase. Two dialects once split this repo almost 50/50 — this is what stops the drift.
 /// </summary>
-public partial class StatusCodeVocabularyTests
+public sealed partial class StatusCodeVocabularyTests
 {
     /// <summary>Areas from CONTRACTS. A literal outside this set is not a status code.</summary>
     private static readonly string[] Areas =

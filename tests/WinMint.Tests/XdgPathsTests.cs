@@ -2,7 +2,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class XdgPathsTests
+public sealed class XdgPathsTests
 {
     [Fact]
     public void ConfigHome_uses_env_when_set_else_userprofile_config()

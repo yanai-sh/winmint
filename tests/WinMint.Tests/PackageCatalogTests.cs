@@ -3,7 +3,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PackageCatalogTests
+public sealed class PackageCatalogTests
 {
     [Fact]
     public void Default_catalog_resolves_zen_browser_chip_to_winget_id()
@@ -15,11 +15,28 @@ public class PackageCatalogTests
     }
 
     [Fact]
-    public void Catalog_contains_fancywm_stub()
+    public void Stub_tool_entry_loads_and_is_excluded_from_prove_set()
     {
-        Assert.True(PackageCatalog.Default.TryGetToolByKey("fancywm", out PackageToolEntry? tool));
+        byte[] json = System.Text.Encoding.UTF8.GetBytes("""
+            {
+              "tools": {
+                "example-stub": {
+                  "displayName": "Example Stub",
+                  "source": "winget",
+                  "id": "Contoso.ExampleStub",
+                  "stub": true,
+                  "architectures": ["arm64"]
+                }
+              }
+            }
+            """);
+        Result<PackageCatalog, Failure> loaded = PackageCatalog.TryLoadFromJson(json);
+        Assert.True(loaded.IsOk, loaded.IsOk ? null : loaded.Error.Message);
+        Assert.True(loaded.Value.TryGetToolByKey("example-stub", out PackageToolEntry? tool));
         Assert.Equal(PackageToolSource.Winget, tool!.Source);
+        Assert.True(tool.IsStub);
         Assert.False(string.IsNullOrWhiteSpace(tool.InstallId));
+        Assert.Empty(PackagesProof.BuildProveSet(loaded.Value, "arm64"));
     }
 
     [Fact]
@@ -175,7 +192,8 @@ public class PackageCatalogTests
     private static PackageCatalog CatalogWithArchitectures(string entryMarker, string architectures)
     {
         string path = Path.Combine(TestRepo.Root, "config", "packages.json");
-        string json = File.ReadAllText(path);
+        string json = File.ReadAllText(path)
+            .Replace("[\"arm64\"]", "[\"arm64\", \"amd64\"]", StringComparison.Ordinal);
         int marker = json.IndexOf(entryMarker, StringComparison.Ordinal);
         int property = json.IndexOf("\"architectures\"", marker, StringComparison.Ordinal);
         int start = json.IndexOf('[', property);

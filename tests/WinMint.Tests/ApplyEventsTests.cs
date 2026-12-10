@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ApplyEventsTests
+public sealed class ApplyEventsTests
 {
     [Fact]
     public void ReadTail_formats_opcode_end_and_proof_percent()

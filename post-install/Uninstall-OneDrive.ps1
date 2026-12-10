@@ -161,7 +161,7 @@ function Reset-ShellFoldersOutOfOneDrive {
         return
     }
 
-    $profile = $env:USERPROFILE.TrimEnd('\')
+    $userProfile = $env:USERPROFILE.TrimEnd('\')
     $key = Get-Item -LiteralPath $usf
     foreach ($name in @($key.GetValueNames())) {
         $raw = [string] $key.GetValue($name)
@@ -174,14 +174,14 @@ function Reset-ShellFoldersOutOfOneDrive {
             continue
         }
 
-        $local = $profile + $Matches[2]
+        $local = $userProfile + $Matches[2]
         if (-not (Test-Path -LiteralPath $local)) {
             New-Item -ItemType Directory -Path $local -Force | Out-Null
         }
 
         $stored = $local
-        if ($stored.StartsWith($profile, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $stored = '%USERPROFILE%' + $stored.Substring($profile.Length)
+        if ($stored.StartsWith($userProfile, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $stored = '%USERPROFILE%' + $stored.Substring($userProfile.Length)
         }
 
         New-ItemProperty -LiteralPath $usf -Name $name -Value $stored -PropertyType ExpandString -Force | Out-Null
@@ -257,14 +257,50 @@ function Set-ProfileFolders {
     Set-ProfileFolder '{754AC886-DF64-4CBA-86B5-F7FBF4FBCEF5}' '%USERPROFILE%\Desktop'
 }
 
+function Get-InteractiveUserProfileDirectories {
+    $usersRoot = Join-Path $env:SystemDrive 'Users'
+    if (-not (Test-Path -LiteralPath $usersRoot)) {
+        return @()
+    }
+
+    return @(Get-ChildItem -LiteralPath $usersRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.Name -notin @('Public', 'Default', 'Default User', 'All Users')
+            })
+}
+
+function Get-SystemOneDriveSetupPaths {
+    return @(
+        (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe')
+        (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe')
+    )
+}
+
+function Get-InstalledOneDriveSetupPaths {
+    $setups = @()
+    foreach ($setup in @(Get-SystemOneDriveSetupPaths)) {
+        if (Test-Path -LiteralPath $setup -PathType Leaf) {
+            $setups += $setup
+        }
+    }
+
+    foreach ($userDir in @(Get-InteractiveUserProfileDirectories)) {
+        $userSetup = Join-Path $userDir.FullName 'AppData\Local\Microsoft\OneDrive'
+        if (Test-Path -LiteralPath $userSetup) {
+            foreach ($found in @(Get-ChildItem -LiteralPath $userSetup -Filter 'OneDriveSetup.exe' -Recurse -File -ErrorAction SilentlyContinue)) {
+                $setups += $found.FullName
+            }
+        }
+    }
+
+    return @($setups | Select-Object -Unique)
+}
+
 function Invoke-OneDrivePurge {
     Set-OneDriveBlock
     if ($DryRun) {
         Write-Output 'dry-run: OneDrive purge. No files or registry will be changed.'
-        foreach ($setup in @(
-                (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe')
-                (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe')
-            )) {
+        foreach ($setup in @(Get-SystemOneDriveSetupPaths)) {
             if (Test-Path -LiteralPath $setup) {
                 Write-Output "dry-run: uninstall $setup"
             }
@@ -277,29 +313,22 @@ function Invoke-OneDrivePurge {
             Write-Output 'dry-run: winget uninstall Microsoft.OneDrive'
         }
 
-        $usersRoot = Join-Path $env:SystemDrive 'Users'
-        if (Test-Path -LiteralPath $usersRoot) {
-            foreach ($userDir in @(Get-ChildItem -LiteralPath $usersRoot -Directory -ErrorAction SilentlyContinue)) {
-                if ($userDir.Name -in @('Public', 'Default', 'Default User', 'All Users')) {
-                    continue
+        foreach ($userDir in @(Get-InteractiveUserProfileDirectories)) {
+            foreach ($root in @(Get-OneDriveRoots -ProfileRoot $userDir.FullName)) {
+                if ($root.Name -eq 'OneDriveTemp') {
+                    Write-Output "dry-run: delete $($root.FullName)"
                 }
-
-                foreach ($root in @(Get-OneDriveRoots -ProfileRoot $userDir.FullName)) {
-                    if ($root.Name -eq 'OneDriveTemp') {
-                        Write-Output "dry-run: delete $($root.FullName)"
-                    }
-                    else {
-                        Write-Output "dry-run: move files out of $($root.FullName), then delete it"
-                    }
+                else {
+                    Write-Output "dry-run: move files out of $($root.FullName), then delete it"
                 }
+            }
 
-                foreach ($client in @(
-                        (Join-Path $userDir.FullName 'AppData\Local\Microsoft\OneDrive')
-                        (Join-Path $userDir.FullName 'AppData\Roaming\Microsoft\OneDrive')
-                    )) {
-                    if (Test-Path -LiteralPath $client) {
-                        Write-Output "dry-run: delete $client"
-                    }
+            foreach ($client in @(
+                    (Join-Path $userDir.FullName 'AppData\Local\Microsoft\OneDrive')
+                    (Join-Path $userDir.FullName 'AppData\Roaming\Microsoft\OneDrive')
+                )) {
+                if (Test-Path -LiteralPath $client) {
+                    Write-Output "dry-run: delete $client"
                 }
             }
         }
@@ -313,34 +342,8 @@ function Invoke-OneDrivePurge {
 
     Stop-OneDriveProcess
 
-    $setups = @()
-    foreach ($setup in @(
-            (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe')
-            (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe')
-        )) {
-        if (Test-Path -LiteralPath $setup -PathType Leaf) {
-            $setups += $setup
-        }
-    }
-
-    $usersRoot = Join-Path $env:SystemDrive 'Users'
-    if (Test-Path -LiteralPath $usersRoot) {
-        foreach ($userDir in @(Get-ChildItem -LiteralPath $usersRoot -Directory -ErrorAction SilentlyContinue)) {
-            if ($userDir.Name -in @('Public', 'Default', 'Default User', 'All Users')) {
-                continue
-            }
-
-            $userSetup = Join-Path $userDir.FullName 'AppData\Local\Microsoft\OneDrive'
-            if (Test-Path -LiteralPath $userSetup) {
-                foreach ($found in @(Get-ChildItem -LiteralPath $userSetup -Filter 'OneDriveSetup.exe' -Recurse -File -ErrorAction SilentlyContinue)) {
-                    $setups += $found.FullName
-                }
-            }
-        }
-    }
-
     $ran = $false
-    foreach ($setup in @($setups | Select-Object -Unique)) {
+    foreach ($setup in @(Get-InstalledOneDriveSetupPaths)) {
         $ran = $true
         $proc = Start-Process -FilePath $setup -ArgumentList '/uninstall' -Wait -PassThru -WindowStyle Hidden
         Write-Output "OneDriveSetup exit $($proc.ExitCode): $setup"
@@ -429,10 +432,7 @@ function Invoke-OneDrivePurge {
         }
     }
 
-    foreach ($setup in @(
-            (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe')
-            (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe')
-        )) {
+    foreach ($setup in @(Get-SystemOneDriveSetupPaths)) {
         Remove-TrustedInstallerFile -Path $setup
     }
 
@@ -449,21 +449,15 @@ function Invoke-OneDrivePurge {
         $clientDirs += (Join-Path $programFilesX86 'Microsoft OneDrive')
     }
 
-    if (Test-Path -LiteralPath $usersRoot) {
-        foreach ($userDir in @(Get-ChildItem -LiteralPath $usersRoot -Directory -ErrorAction SilentlyContinue)) {
-            if ($userDir.Name -in @('Public', 'Default', 'Default User', 'All Users')) {
-                continue
+    foreach ($userDir in @(Get-InteractiveUserProfileDirectories)) {
+        $clientDirs += (Join-Path $userDir.FullName 'AppData\Local\Microsoft\OneDrive')
+        $clientDirs += (Join-Path $userDir.FullName 'AppData\Roaming\Microsoft\OneDrive')
+        foreach ($root in @(Get-OneDriveRoots -ProfileRoot $userDir.FullName)) {
+            if ($root.Name -ne 'OneDriveTemp') {
+                Move-OneDriveChildren -Source $root.FullName -Destination $userDir.FullName
             }
 
-            $clientDirs += (Join-Path $userDir.FullName 'AppData\Local\Microsoft\OneDrive')
-            $clientDirs += (Join-Path $userDir.FullName 'AppData\Roaming\Microsoft\OneDrive')
-            foreach ($root in @(Get-OneDriveRoots -ProfileRoot $userDir.FullName)) {
-                if ($root.Name -ne 'OneDriveTemp') {
-                    Move-OneDriveChildren -Source $root.FullName -Destination $userDir.FullName
-                }
-
-                $clientDirs += $root.FullName
-            }
+            $clientDirs += $root.FullName
         }
     }
 
@@ -487,15 +481,9 @@ function Invoke-OneDrivePurge {
         }
     }
 
-    if (Test-Path -LiteralPath $usersRoot) {
-        foreach ($userDir in @(Get-ChildItem -LiteralPath $usersRoot -Directory -ErrorAction SilentlyContinue)) {
-            if ($userDir.Name -in @('Public', 'Default', 'Default User', 'All Users')) {
-                continue
-            }
-
-            $shortcutRoots += (Join-Path $userDir.FullName 'Desktop')
-            $shortcutRoots += (Join-Path $userDir.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu')
-        }
+    foreach ($userDir in @(Get-InteractiveUserProfileDirectories)) {
+        $shortcutRoots += (Join-Path $userDir.FullName 'Desktop')
+        $shortcutRoots += (Join-Path $userDir.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu')
     }
 
     foreach ($root in @($shortcutRoots | Select-Object -Unique)) {

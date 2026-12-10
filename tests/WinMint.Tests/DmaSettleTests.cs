@@ -7,7 +7,7 @@ using DmaSettleTarget = WinMint.Contracts.DmaSettleTarget;
 
 namespace WinMint.Tests;
 
-public class DmaSettleTests
+public sealed class DmaSettleTests
 {
     [Fact]
     public async Task Shell_final_hard_GeoId_mismatch_fails_and_skips_jobs()

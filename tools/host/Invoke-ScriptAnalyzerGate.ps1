@@ -50,6 +50,7 @@ Invoke-WinMintAnalyzer -Path 'tools' -Settings 'tools/PSScriptAnalyzerSettings.p
 Invoke-WinMintAnalyzer -Path 'tests/contract' -Settings 'tools/PSScriptAnalyzerSettings.psd1' -Recurse
 Invoke-WinMintAnalyzer -Path 'payload' -Settings 'tools/PSScriptAnalyzerSettings.psd1' -Recurse
 Invoke-WinMintAnalyzer -Path 'winmint.ps1' -Settings 'tools/PSScriptAnalyzerSettings.guest.psd1'
+Invoke-WinMintAnalyzer -Path 'post-install' -Settings 'tools/PSScriptAnalyzerSettings.guest.psd1' -Recurse
 
 if ($failed) {
     exit 1

@@ -6,7 +6,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PackagesProofTests
+public sealed class PackagesProofTests
 {
     [Fact]
     public void BuildProveSet_skips_stubs()
@@ -432,6 +432,57 @@ public class PackagesProofTests
             Assert.Contains(
                 PackagesProof.Validate(proofPath, catalogPath, catalog, "arm64"),
                 error => error.Contains("wingetVersion", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Validate_enforces_maxAgeDays_against_nowUtc()
+    {
+        string dir = NewTemp();
+        try
+        {
+            string catalogPath = Path.Combine(dir, "packages.json");
+            File.WriteAllText(catalogPath, """
+                {"tools":{"a":{"source":"winget","id":"A.A","architectures":["arm64"]}}}
+                """);
+            PackageCatalog catalog = PackageCatalog.TryLoadFromFile(catalogPath).Value;
+            string proofPath = Path.Combine(dir, "packages.proof.json");
+            DateTimeOffset provenAt = new(2026, 10, 6, 16, 0, 0, TimeSpan.Zero);
+            WriteProof(catalogPath, catalog, proofPath, $"\"{provenAt:O}\"", ValidHostJson);
+
+            IReadOnlyList<string> fresh = PackagesProof.Validate(
+                proofPath,
+                catalogPath,
+                catalog,
+                "arm64",
+                maxAgeDays: 90,
+                nowUtc: provenAt.AddDays(90));
+            Assert.DoesNotContain(fresh, error => error.Contains("stale", StringComparison.OrdinalIgnoreCase));
+
+            IReadOnlyList<string> stale = PackagesProof.Validate(
+                proofPath,
+                catalogPath,
+                catalog,
+                "arm64",
+                maxAgeDays: 90,
+                nowUtc: provenAt.AddDays(91));
+            Assert.Contains(
+                stale,
+                error => error.Contains("provenAtUtc is stale", StringComparison.Ordinal)
+                    && error.Contains("max 90d", StringComparison.Ordinal));
+
+            IReadOnlyList<string> disabled = PackagesProof.Validate(
+                proofPath,
+                catalogPath,
+                catalog,
+                "arm64",
+                maxAgeDays: null,
+                nowUtc: provenAt.AddDays(400));
+            Assert.DoesNotContain(disabled, error => error.Contains("stale", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {

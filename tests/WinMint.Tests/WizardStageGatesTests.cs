@@ -4,7 +4,7 @@ using WinMint.Wizard.ViewModels;
 
 namespace WinMint.Tests;
 
-public class WizardStageGatesTests
+public sealed class WizardStageGatesTests
 {
     [Fact]
     public void Stage_views_bind_through_single_digit_interfaces()
@@ -63,7 +63,7 @@ public class WizardStageGatesTests
             shell.Account.Password = "lab-only";
             Assert.False(shell.CanBuild);
 
-            await shell.ReplanAsync();
+            await shell.ReplanAsync(TestContext.Current.CancellationToken);
             Assert.True(shell.CanBuild);
 
             shell.Account.Username = "changed";
@@ -87,7 +87,7 @@ public class WizardStageGatesTests
             shell.Account.Password = "lab-only";
             shell.Software.Outcomes.Value = StationOutcomes.Minimal;
 
-            await shell.ReplanAsync();
+            await shell.ReplanAsync(TestContext.Current.CancellationToken);
 
             string postureApp = ProductPosture.AppxIds[0];
             Assert.DoesNotContain(postureApp, shell.Review!.Summary.PreviewJson, StringComparison.OrdinalIgnoreCase);
@@ -123,7 +123,7 @@ public class WizardStageGatesTests
                 });
             shell.Source.SourceIsoPath = iso;
             shell.Account.Password = "lab-only";
-            await shell.ReplanAsync();
+            await shell.ReplanAsync(TestContext.Current.CancellationToken);
             ReviewStageViewModel review = shell.Review!;
 
             Task build = shell.BuildCommand.ExecuteAsync(null);
@@ -170,7 +170,7 @@ public class WizardStageGatesTests
             {
                 shell.Source.SourceIsoPath = iso;
                 shell.Account.Password = "lab-only";
-                await shell.ReplanAsync();
+                await shell.ReplanAsync(TestContext.Current.CancellationToken);
 
                 await shell.BuildCommand.ExecuteAsync(null);
 
@@ -197,7 +197,7 @@ public class WizardStageGatesTests
             shell.Account.Password = "lab-only";
             shell.Software.Chips.Browsers.Single(chip => chip.Id == "edge").IsSelected = true;
 
-            await shell.ReplanAsync();
+            await shell.ReplanAsync(TestContext.Current.CancellationToken);
 
             Assert.Contains("Edge", shell.Review!.Summary.PickStripText, StringComparison.Ordinal);
         }

@@ -1,8 +1,9 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'servicing\Get-WimMetadata.ps1')
 
 $sample = @'
@@ -78,9 +79,9 @@ Name : <undefined>
 Architecture : ARM64
 Edition : Core
 '@
-$threw = $false
-try { ConvertFrom-WimInfoListText -Text $badList | Out-Null } catch { $threw = $true }
-if (-not $threw) { throw 'Test-WimMetadata: expected list refuse on <undefined> Name' }
+Assert-Throws -Action { ConvertFrom-WimInfoListText -Text $badList } `
+    -ExpectedPattern 'wim\.probe\.incompleteName' `
+    -Case 'Test-WimMetadata: expected list refuse on <undefined> Name'
 
 Assert-WimMetadataStable -Before $proSnap -After $proSnap -Context 'Test-WimMetadata identity'
 
@@ -99,23 +100,23 @@ Assert-WimMetadataStable -Before $beforeUbr -After $afterUbr -Context 'Test-WimM
 $downUbr = [ordered]@{}
 foreach ($k in $afterUbr.Keys) { $downUbr[$k] = $afterUbr[$k] }
 $downUbr['Build'] = '8000'
-$threw = $false
-try { Assert-WimMetadataStable -Before $beforeUbr -After $downUbr -Context 'Test-WimMetadata ubr down' } catch { $threw = $true }
-if (-not $threw) { throw 'Test-WimMetadata: expected assert throw on UBR decrease' }
+Assert-Throws -Action { Assert-WimMetadataStable -Before $beforeUbr -After $downUbr -Context 'Test-WimMetadata ubr down' } `
+    -ExpectedPattern 'ServicePack Build decreased' `
+    -Case 'Test-WimMetadata: expected assert throw on UBR decrease'
 
 
 $badName = [ordered]@{ Name = '<undefined>'; Architecture = 'ARM64'; Edition = 'Professional'; Installation = 'Client'; ProductType = 'WinNT'; Build = '26100' }
-$threw = $false
-try { Assert-WimMetadataStable -Before $proSnap -After $badName -Context 'Test-WimMetadata bad name' } catch { $threw = $true }
-if (-not $threw) { throw 'Test-WimMetadata: expected assert throw on <undefined> Name' }
+Assert-Throws -Action { Assert-WimMetadataStable -Before $proSnap -After $badName -Context 'Test-WimMetadata bad name' } `
+    -ExpectedPattern 'Name is missing or undefined' `
+    -Case 'Test-WimMetadata: expected assert throw on <undefined> Name'
 
 $badEdition = [ordered]@{
     Name = 'Windows 11 Pro'; Architecture = 'ARM64'; Edition = '<undefined>'
     Installation = 'Client'; ProductType = 'WinNT'; Build = '26100'
 }
-$threw = $false
-try { Assert-WimMetadataPresent -Snapshot $badEdition -Context 'Test-WimMetadata bad edition' } catch { $threw = $true }
-if (-not $threw) { throw 'Test-WimMetadata: expected assert throw on <undefined> Edition' }
+Assert-Throws -Action { Assert-WimMetadataPresent -Snapshot $badEdition -Context 'Test-WimMetadata bad edition' } `
+    -ExpectedPattern 'Edition is undefined' `
+    -Case 'Test-WimMetadata: expected assert throw on <undefined> Edition'
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('winmint-ei-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path (Join-Path $tmp 'sources') | Out-Null
@@ -174,9 +175,9 @@ if ($metaSrc -match '\.DriveLetter' -or $cacheSrc -match '\.DriveLetter') {
 $savedDismWork = $env:WINMINT_SERVICING_WORK
 try {
     $env:WINMINT_SERVICING_WORK = ''
-    $threw = $false
-    try { Get-WimIndexList -WimFile 'C:\winmint-no-such.wim' | Out-Null } catch { $threw = $true }
-    if (-not $threw) { throw 'Test-WimMetadata: expected wimMissing when WIM absent' }
+    Assert-Throws -Action { Get-WimIndexList -WimFile 'C:\winmint-no-such.wim' } `
+        -ExpectedPattern 'wim\.probe\.wimMissing' `
+        -Case 'Test-WimMetadata: expected wimMissing when WIM absent'
     if ($env:WINMINT_SERVICING_WORK -notmatch '[\\/]wim-probe$') {
         throw "Test-WimMetadata: expected probe work default, got '$($env:WINMINT_SERVICING_WORK)'"
     }

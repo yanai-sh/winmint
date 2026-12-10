@@ -13,119 +13,98 @@ namespace WinMint.Tests;
 /// outside the kernel call used to skip both and report stage=done.
 /// </summary>
 [Collection(ElevatedServicingPlanDefinition.Name)]
-public class ServicingPlanFailClosedTests
+public sealed class ServicingPlanFailClosedTests
 {
     [Fact]
     public void Unknown_opcode_writes_failure_json_and_never_reports_done()
     {
-        string work = NewWork("failclosed");
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(work, "logs"));
-            Directory.CreateDirectory(Path.Combine(work, "media"));
-            File.WriteAllText(Path.Combine(work, "evidence.json"), """{"stale":true}""");
-            File.WriteAllText(Path.Combine(work, "failure.json"), """{"message":"stale failure"}""");
-            File.WriteAllText(Path.Combine(work, "logs", "diagnostic.log"), "keep");
-            File.WriteAllText(Path.Combine(work, "media", "diagnostic.bin"), "keep");
-            File.WriteAllText(
-                Path.Combine(work, "stages.json"),
-                """{"schemaVersion":"winmint.servicing.stages/v1","stages":[{"opcode":"Nope","parameters":{}}]}""");
+        using TempDir work = NewWork("failclosed");
+        Directory.CreateDirectory(work.Combine("logs"));
+        Directory.CreateDirectory(work.Combine("media"));
+        File.WriteAllText(work.Combine("evidence.json"), """{"stale":true}""");
+        File.WriteAllText(work.Combine("failure.json"), """{"message":"stale failure"}""");
+        File.WriteAllText(work.Combine("logs", "diagnostic.log"), "keep");
+        File.WriteAllText(work.Combine("media", "diagnostic.bin"), "keep");
+        File.WriteAllText(
+            work.Combine("stages.json"),
+            """{"schemaVersion":"winmint.servicing.stages/v1","stages":[{"opcode":"Nope","parameters":{}}]}""");
 
-            (int exitCode, string output) = RunPlan(work);
+        (int exitCode, string output) = RunPlan(work.FullPath);
 
-            Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
+        Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
 
-            string failurePath = Path.Combine(work, "failure.json");
-            Assert.True(File.Exists(failurePath), $"expected failure.json\n{output}");
-            string failure = File.ReadAllText(failurePath);
-            Assert.Contains("Nope", failure, StringComparison.Ordinal);
-            Assert.DoesNotContain("stale failure", failure, StringComparison.Ordinal);
-            Assert.False(File.Exists(Path.Combine(work, "evidence.json")), "stale evidence must be removed");
-            Assert.True(File.Exists(Path.Combine(work, "logs", "diagnostic.log")));
-            Assert.True(File.Exists(Path.Combine(work, "media", "diagnostic.bin")));
+        string failurePath = work.Combine("failure.json");
+        Assert.True(File.Exists(failurePath), $"expected failure.json\n{output}");
+        string failure = File.ReadAllText(failurePath);
+        Assert.Contains("Nope", failure, StringComparison.Ordinal);
+        Assert.DoesNotContain("stale failure", failure, StringComparison.Ordinal);
+        Assert.False(File.Exists(work.Combine("evidence.json")), "stale evidence must be removed");
+        Assert.True(File.Exists(work.Combine("logs", "diagnostic.log")));
+        Assert.True(File.Exists(work.Combine("media", "diagnostic.bin")));
 
-            string status = File.ReadAllText(Path.Combine(work, "apply-status.txt"));
-            Assert.DoesNotContain("stage=done", status, StringComparison.Ordinal);
-            Assert.Contains("stage=failed:Nope", status, StringComparison.Ordinal);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        string status = File.ReadAllText(work.Combine("apply-status.txt"));
+        Assert.DoesNotContain("stage=done", status, StringComparison.Ordinal);
+        Assert.Contains("stage=failed:Nope", status, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Kernel_throw_writes_opcode_log_named_in_apply_status()
     {
-        string work = NewWork("kernel-log");
-        try
-        {
-            string runner = PrepareFakeServicingRoot(work);
-            File.WriteAllText(
-                Path.Combine(Path.GetDirectoryName(runner)!, "Stamp-OfflineShell.ps1"),
-                """
-                param([string] $ShellTarget, [string] $MountDir)
-                throw 'kernel boom'
-                """);
-            File.WriteAllText(
-                Path.Combine(work, "stages.json"),
-                """{"schemaVersion":"winmint.servicing.stages/v1","stages":[{"opcode":"StampOfflineShell","parameters":{"shellTarget":"C:\\Windows\\WinMint\\Supervisor.exe"}}]}""");
+        using TempDir work = NewWork("kernel-log");
+        string runner = PrepareFakeServicingRoot(work.FullPath);
+        File.WriteAllText(
+            Path.Combine(Path.GetDirectoryName(runner)!, "Stamp-OfflineShell.ps1"),
+            """
+            param([string] $ShellTarget, [string] $MountDir)
+            throw 'kernel boom'
+            """);
+        File.WriteAllText(
+            work.Combine("stages.json"),
+            """{"schemaVersion":"winmint.servicing.stages/v1","stages":[{"opcode":"StampOfflineShell","parameters":{"shellTarget":"C:\\Windows\\WinMint\\Supervisor.exe"}}]}""");
 
-            (int exitCode, string output) = RunPlan(work, runner);
+        (int exitCode, string output) = RunPlan(work.FullPath, runner);
 
-            Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
-            string log = Path.Combine(work, "logs", "01-StampOfflineShell.log");
-            Assert.True(File.Exists(log), $"expected kernel log\n{output}");
-            Assert.Contains("kernel boom", File.ReadAllText(log), StringComparison.Ordinal);
-            Assert.Contains(
-                "stage=failed:StampOfflineShell",
-                File.ReadAllText(Path.Combine(work, "apply-status.txt")),
-                StringComparison.Ordinal);
-            Assert.Contains(
-                ApplyEvents.FileName,
-                File.ReadAllText(Path.Combine(work, "apply-status.txt")),
-                StringComparison.Ordinal);
-            string eventsPath = Path.Combine(work, ApplyEvents.FileName);
-            Assert.True(File.Exists(eventsPath), $"expected {ApplyEvents.FileName}\n{output}");
-            Assert.Contains("opcode.end", File.ReadAllText(eventsPath), StringComparison.Ordinal);
-            Assert.Contains("\"outcome\":\"fail\"", File.ReadAllText(eventsPath), StringComparison.Ordinal);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
+        string log = work.Combine("logs", "01-StampOfflineShell.log");
+        Assert.True(File.Exists(log), $"expected kernel log\n{output}");
+        Assert.Contains("kernel boom", File.ReadAllText(log), StringComparison.Ordinal);
+        Assert.Contains(
+            "stage=failed:StampOfflineShell",
+            File.ReadAllText(work.Combine("apply-status.txt")),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            ApplyEvents.FileName,
+            File.ReadAllText(work.Combine("apply-status.txt")),
+            StringComparison.Ordinal);
+        string eventsPath = work.Combine(ApplyEvents.FileName);
+        Assert.True(File.Exists(eventsPath), $"expected {ApplyEvents.FileName}\n{output}");
+        Assert.Contains("opcode.end", File.ReadAllText(eventsPath), StringComparison.Ordinal);
+        Assert.Contains("\"outcome\":\"fail\"", File.ReadAllText(eventsPath), StringComparison.Ordinal);
     }
 
     [Fact]
     public void Evidence_cleanup_failure_still_writes_current_failure_and_status()
     {
-        string work = NewWork("cleanup-failure");
-        try
-        {
-            string evidencePath = Path.Combine(work, "evidence.json");
-            Directory.CreateDirectory(evidencePath);
-            File.WriteAllText(Path.Combine(evidencePath, "stale-green.json"), """{"stale":true}""");
-            File.WriteAllText(Path.Combine(work, "failure.json"), """{"message":"stale failure"}""");
-            File.WriteAllText(
-                Path.Combine(work, "stages.json"),
-                """{"schemaVersion":"winmint.servicing.stages/v1","stages":[]}""");
+        using TempDir work = NewWork("cleanup-failure");
+        string evidencePath = work.Combine("evidence.json");
+        Directory.CreateDirectory(evidencePath);
+        File.WriteAllText(Path.Combine(evidencePath, "stale-green.json"), """{"stale":true}""");
+        File.WriteAllText(work.Combine("failure.json"), """{"message":"stale failure"}""");
+        File.WriteAllText(
+            work.Combine("stages.json"),
+            """{"schemaVersion":"winmint.servicing.stages/v1","stages":[]}""");
 
-            (int exitCode, string output) = RunPlan(work);
+        (int exitCode, string output) = RunPlan(work.FullPath);
 
-            Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
-            Assert.True(Directory.Exists(evidencePath), "fixture forces evidence cleanup failure");
-            string failure = File.ReadAllText(Path.Combine(work, "failure.json"));
-            Assert.Contains("evidence cleanup failed", failure, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("stale failure", failure, StringComparison.Ordinal);
-            Assert.Contains(
-                "stage=failed:plan",
-                File.ReadAllText(Path.Combine(work, "apply-status.txt")),
-                StringComparison.Ordinal);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
+        Assert.True(Directory.Exists(evidencePath), "fixture forces evidence cleanup failure");
+        string failure = File.ReadAllText(work.Combine("failure.json"));
+        Assert.Contains("evidence cleanup failed", failure, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("stale failure", failure, StringComparison.Ordinal);
+        Assert.Contains(
+            "stage=failed:plan",
+            File.ReadAllText(work.Combine("apply-status.txt")),
+            StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -135,147 +114,124 @@ public class ServicingPlanFailClosedTests
     [Fact]
     public void Throw_after_the_last_stage_still_fails_closed()
     {
-        string work = NewWork("tail");
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(work, "logs"));
-            File.WriteAllText(
-                Path.Combine(work, "stages.json"),
-                """{"schemaVersion":"winmint.servicing.stages/v1","stages":[]}""");
-            File.WriteAllText(Path.Combine(work, "logs", "digests.json"), "{ this is not json");
+        using TempDir work = NewWork("tail");
+        Directory.CreateDirectory(work.Combine("logs"));
+        File.WriteAllText(
+            work.Combine("stages.json"),
+            """{"schemaVersion":"winmint.servicing.stages/v1","stages":[]}""");
+        File.WriteAllText(work.Combine("logs", "digests.json"), "{ this is not json");
 
-            (int exitCode, string output) = RunPlan(work);
+        (int exitCode, string output) = RunPlan(work.FullPath);
 
-            Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
-            Assert.True(File.Exists(Path.Combine(work, "failure.json")), $"expected failure.json\n{output}");
-            Assert.False(File.Exists(Path.Combine(work, "evidence.json")), "no evidence on a failed plan");
+        Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
+        Assert.True(File.Exists(work.Combine("failure.json")), $"expected failure.json\n{output}");
+        Assert.False(File.Exists(work.Combine("evidence.json")), "no evidence on a failed plan");
 
-            string status = File.ReadAllText(Path.Combine(work, "apply-status.txt"));
-            Assert.DoesNotContain("stage=done", status, StringComparison.Ordinal);
-            Assert.Contains("stage=failed:digests", status, StringComparison.Ordinal);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        string status = File.ReadAllText(work.Combine("apply-status.txt"));
+        Assert.DoesNotContain("stage=done", status, StringComparison.Ordinal);
+        Assert.Contains("stage=failed:digests", status, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Malformed_stages_remove_stale_evidence_and_report_stages_failure()
     {
-        string work = NewWork("malformed");
-        try
-        {
-            File.WriteAllText(Path.Combine(work, "stages.json"), "{");
-            File.WriteAllText(Path.Combine(work, "evidence.json"), """{"stale":true}""");
+        using TempDir work = NewWork("malformed");
+        File.WriteAllText(work.Combine("stages.json"), "{");
+        File.WriteAllText(work.Combine("evidence.json"), """{"stale":true}""");
 
-            (int exitCode, string output) = RunPlan(work);
+        (int exitCode, string output) = RunPlan(work.FullPath);
 
-            Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
-            Assert.False(File.Exists(Path.Combine(work, "evidence.json")));
-            Assert.Contains(
-                """"opcode": "stages"""",
-                File.ReadAllText(Path.Combine(work, "failure.json")),
-                StringComparison.Ordinal);
-            Assert.Contains(
-                "stage=failed:stages",
-                File.ReadAllText(Path.Combine(work, "apply-status.txt")),
-                StringComparison.Ordinal);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        Assert.True(exitCode == 1, $"expected exit 1, got {exitCode}\n{output}");
+        Assert.False(File.Exists(work.Combine("evidence.json")));
+        Assert.Contains(
+            """"opcode": "stages"""",
+            File.ReadAllText(work.Combine("failure.json")),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "stage=failed:stages",
+            File.ReadAllText(work.Combine("apply-status.txt")),
+            StringComparison.Ordinal);
     }
 
     [Fact]
     public void Evidence_uses_fresh_external_iso_hash_after_sidecar_merge()
     {
-        string work = NewWork("success");
-        string external = NewWork("external");
-        try
-        {
-            string runner = PrepareFakeServicingRoot(work);
-            string outputIso = Path.Combine(external, "output.iso");
-            Directory.CreateDirectory(Path.Combine(work, "logs"));
-            File.WriteAllText(Path.Combine(work, "install.wim"), "install-wim");
-            File.WriteAllText(Path.Combine(work, "failure.json"), """{"stale":true}""");
-            File.WriteAllText(
-                Path.Combine(work, "logs", "digests.json"),
-                JsonSerializer.Serialize(new Dictionary<string, string>(StringComparer.Ordinal)
+        using TempDir work = NewWork("success");
+        using TempDir external = NewWork("external");
+        string runner = PrepareFakeServicingRoot(work.FullPath);
+        string outputIso = external.Combine("output.iso");
+        Directory.CreateDirectory(work.Combine("logs"));
+        File.WriteAllText(work.Combine("install.wim"), "install-wim");
+        File.WriteAllText(work.Combine("failure.json"), """{"stale":true}""");
+        File.WriteAllText(
+            work.Combine("logs", "digests.json"),
+            JsonSerializer.Serialize(new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["outputIso.sha256"] = new string('0', 64),
+                ["policy.hideFirstRunExperience.sha256"] = new string('b', 64),
+            }));
+        File.WriteAllText(
+            work.Combine("stages.json"),
+            JsonSerializer.Serialize(new
+            {
+                schemaVersion = "winmint.servicing.stages/v1",
+                stages = new object[]
                 {
-                    ["outputIso.sha256"] = new string('0', 64),
-                    ["policy.hideFirstRunExperience.sha256"] = new string('b', 64),
-                }));
-            File.WriteAllText(
-                Path.Combine(work, "stages.json"),
-                JsonSerializer.Serialize(new
-                {
-                    schemaVersion = "winmint.servicing.stages/v1",
-                    stages = new object[]
+                    new
                     {
-                        new
+                        opcode = "StampOfflineShell",
+                        parameters = new Dictionary<string, string>
                         {
-                            opcode = "StampOfflineShell",
-                            parameters = new Dictionary<string, string>
-                            {
-                                ["shellTarget"] = @"C:\Windows\WinMint\Supervisor.exe",
-                            },
-                        },
-                        new
-                        {
-                            opcode = "ExportWim",
-                            parameters = new Dictionary<string, string> { ["lane"] = "Test" },
-                        },
-                        new
-                        {
-                            opcode = "BuildIso",
-                            parameters = new Dictionary<string, string>
-                            {
-                                ["outputIso"] = outputIso,
-                                ["failurePath"] = Path.Combine(work, "failure.json"),
-                            },
+                            ["shellTarget"] = @"C:\Windows\WinMint\Supervisor.exe",
                         },
                     },
-                }));
+                    new
+                    {
+                        opcode = "ExportWim",
+                        parameters = new Dictionary<string, string> { ["lane"] = "Test" },
+                    },
+                    new
+                    {
+                        opcode = "BuildIso",
+                        parameters = new Dictionary<string, string>
+                        {
+                            ["outputIso"] = outputIso,
+                            ["failurePath"] = work.Combine("failure.json"),
+                        },
+                    },
+                },
+            }));
 
-            (int exitCode, string output) = RunPlan(work, runner);
+        (int exitCode, string output) = RunPlan(work.FullPath, runner);
 
-            Assert.True(exitCode == 0, $"expected exit 0, got {exitCode}\n{output}");
-            string digestPath = Path.Combine(work, "logs", "digests.json");
-            Assert.True(File.Exists(digestPath), $"expected digests under workdir\n{output}");
-            Assert.False(File.Exists(Path.Combine(work, "evidence.json")), "C# owns evidence.json");
-            Assert.True(File.Exists(outputIso), $"expected external ISO\n{output}");
-            Assert.True(
-                File.Exists(Path.Combine(work, "failure-observed.txt")),
-                "fake BuildIso must observe prior failure before producing the ISO");
-            Assert.False(File.Exists(Path.Combine(work, "failure.json")), "success clears stale failure last");
+        Assert.True(exitCode == 0, $"expected exit 0, got {exitCode}\n{output}");
+        string digestPath = work.Combine("logs", "digests.json");
+        Assert.True(File.Exists(digestPath), $"expected digests under workdir\n{output}");
+        Assert.False(File.Exists(work.Combine("evidence.json")), "C# owns evidence.json");
+        Assert.True(File.Exists(outputIso), $"expected external ISO\n{output}");
+        Assert.True(
+            File.Exists(work.Combine("failure-observed.txt")),
+            "fake BuildIso must observe prior failure before producing the ISO");
+        Assert.False(File.Exists(work.Combine("failure.json")), "success clears stale failure last");
 
-            using JsonDocument digestsDoc = JsonDocument.Parse(File.ReadAllBytes(digestPath));
-            JsonElement digests = digestsDoc.RootElement;
-            string expectedIsoHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(outputIso)))
-                .ToLowerInvariant();
-            string expectedWimHash = Convert.ToHexString(
-                SHA256.HashData(File.ReadAllBytes(Path.Combine(work, "install.wim"))))
-                .ToLowerInvariant();
-            Assert.Equal(expectedIsoHash, digests.GetProperty("outputIso.sha256").GetString());
-            Assert.Equal(expectedWimHash, digests.GetProperty("installWim.sha256").GetString());
-            Assert.Equal(
-                new string('b', 64),
-                digests.GetProperty("policy.hideFirstRunExperience.sha256").GetString());
-        }
-        finally
-        {
-            TryDelete(work);
-            TryDelete(external);
-        }
+        using JsonDocument digestsDoc = JsonDocument.Parse(File.ReadAllBytes(digestPath));
+        JsonElement digests = digestsDoc.RootElement;
+        string expectedIsoHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(outputIso)))
+            .ToLowerInvariant();
+        string expectedWimHash = Convert.ToHexString(
+            SHA256.HashData(File.ReadAllBytes(work.Combine("install.wim"))))
+            .ToLowerInvariant();
+        Assert.Equal(expectedIsoHash, digests.GetProperty("outputIso.sha256").GetString());
+        Assert.Equal(expectedWimHash, digests.GetProperty("installWim.sha256").GetString());
+        Assert.Equal(
+            new string('b', 64),
+            digests.GetProperty("policy.hideFirstRunExperience.sha256").GetString());
     }
 
-    private static string NewWork(string tag)
+    private static TempDir NewWork(string tag)
     {
-        string work = Path.Combine(Path.GetTempPath(), $"winmint-plan-{tag}-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        new ServicingWorkspace(work).WriteManifest();
+        TempDir work = new($"winmint-plan-{tag}");
+        new ServicingWorkspace(work.FullPath).WriteManifest();
         return work;
     }
 
@@ -303,14 +259,9 @@ public class ServicingPlanFailClosedTests
         File.Copy(
             Path.Combine(TestRepo.Root, "servicing", "Write-WinMintApplyEvent.ps1"),
             Path.Combine(servicing, "Write-WinMintApplyEvent.ps1"));
-        string host = Path.Combine(work, "tools", "host");
-        Directory.CreateDirectory(host);
         File.Copy(
-            Path.Combine(TestRepo.Root, "tools", "host", "Write-WinMintHostProgress.ps1"),
-            Path.Combine(host, "Write-WinMintHostProgress.ps1"));
-        File.Copy(
-            Path.Combine(TestRepo.Root, "tools", "host", "WinMintHostConsole.ps1"),
-            Path.Combine(host, "WinMintHostConsole.ps1"));
+            Path.Combine(TestRepo.Root, "servicing", "Write-ServicingProgress.ps1"),
+            Path.Combine(servicing, "Write-ServicingProgress.ps1"));
         const string noOp = """
             param(
                 [string] $ShellTarget,
@@ -374,20 +325,5 @@ public class ServicingPlanFailClosedTests
         string stderr = p.StandardError.ReadToEnd();
         Assert.True(p.WaitForExit(60_000), "Invoke-ServicingPlan timed out");
         return (p.ExitCode, $"stdout={stdout}\nstderr={stderr}");
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch
-        {
-            // ponytail: temp cleanup best-effort
-        }
     }
 }

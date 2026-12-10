@@ -11,7 +11,6 @@ $owned = @(
     'bin\cli\WinMint.Cli.exe'
     'bin\wizard\WinMint.Wizard.exe'
     'artifacts\provisioning\WinMint.Provisioning.exe'
-    'artifacts\provisioning\Supervisor.exe'
     'artifacts\winpe-apply\WinMintApply.exe'
 )
 

@@ -7,7 +7,7 @@ using static WinMint.Tests.ImageServicingTestFakes;
 
 namespace WinMint.Tests;
 
-public class WinPeApplyPlanTests
+public sealed class WinPeApplyPlanTests
 {
     [Fact]
     public void Plan_emits_oobe_unattend_stages_without_windowsPE()
@@ -49,60 +49,53 @@ public class WinPeApplyPlanTests
             new HostComposeOptions(IncludeUsbMedia: true));
         Assert.True(host.IsOk, host.IsOk ? null : host.Error.Message);
 
-        string work = NewTempDir();
-        try
-        {
-            RecordingElevatedPlanRunner runner = new();
-            ServicingRun run = new(
-                SourceIsoPath: Path.Combine(work, "source.iso"),
-                WorkDirectory: work,
-                OutputIsoPath: Path.Combine(work, "out.iso"),
-                WimIndex: 3);
-            File.WriteAllText(run.SourceIsoPath, "iso-stub");
+        using TempDir work = new("winmint-s2-winpe");
+        RecordingElevatedPlanRunner runner = new();
+        ServicingRun run = new(
+            SourceIsoPath: work.Combine("source.iso"),
+            WorkDirectory: work.FullPath,
+            OutputIsoPath: work.Combine("out.iso"),
+            WimIndex: 3);
+        File.WriteAllText(run.SourceIsoPath, "iso-stub");
 
-            Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
-                host.Value.Artifacts,
-                run,
-                runner,
-                TestContext.Current.CancellationToken);
+        Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
+            host.Value.Artifacts,
+            run,
+            runner,
+            TestContext.Current.CancellationToken);
 
-            Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
-            Assert.Contains(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.StageOobeUnattend
-                    && s.Parameters.TryGetValue(StageParams.UnattendPath, out string? unattend)
-                    && !string.IsNullOrWhiteSpace(unattend)
-                    && s.Parameters.TryGetValue(StageParams.MountDir, out string? mount)
-                    && mount == ImageServicing.HostMountDir);
-            Assert.Contains(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.MountInstallWim
-                    && s.Parameters.TryGetValue(StageParams.WimIndex, out string? sourceIndex)
-                    && sourceIndex == "3");
-            Assert.Contains(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.PatchBootWimApply
-                    && !s.Parameters.ContainsKey(StageParams.WimIndex)
-                    && s.Parameters.TryGetValue(StageParams.MediaDir, out string? media)
-                    && media.EndsWith("media", StringComparison.OrdinalIgnoreCase)
-                    && s.Parameters.TryGetValue(StageParams.QualityPackageDir, out string? pkg)
-                    && pkg.EndsWith("quality-packages", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.PublishUsbMedia
-                    && s.Parameters.TryGetValue(StageParams.UsbMediaReceiptPath, out string? receipt)
-                    && receipt == Path.Combine(work, ServicingWorkspace.UsbMediaReceiptFileName)
-                    && s.Parameters.TryGetValue(StageParams.SourceIsoSha256, out string? sourceSha)
-                    && sourceSha is { Length: 64 }
-                    && s.Parameters.TryGetValue(StageParams.WimIndex, out string? publishIndex)
-                    && publishIndex == "3");
-            string written = File.ReadAllText(Path.Combine(work, "unattend.xml"));
-            Assert.DoesNotContain("windowsPE", written, StringComparison.Ordinal);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
+        Assert.Contains(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.StageOobeUnattend
+                && s.Parameters.TryGetValue(StageParams.UnattendPath, out string? unattend)
+                && !string.IsNullOrWhiteSpace(unattend)
+                && s.Parameters.TryGetValue(StageParams.MountDir, out string? mount)
+                && mount == ImageServicing.HostMountDir);
+        Assert.Contains(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.MountInstallWim
+                && s.Parameters.TryGetValue(StageParams.WimIndex, out string? sourceIndex)
+                && sourceIndex == "3");
+        Assert.Contains(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.PatchBootWimApply
+                && !s.Parameters.ContainsKey(StageParams.WimIndex)
+                && s.Parameters.TryGetValue(StageParams.MediaDir, out string? media)
+                && media.EndsWith("media", StringComparison.OrdinalIgnoreCase)
+                && s.Parameters.TryGetValue(StageParams.QualityPackageDir, out string? pkg)
+                && pkg.EndsWith("quality-packages", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.PublishUsbMedia
+                && s.Parameters.TryGetValue(StageParams.UsbMediaReceiptPath, out string? receipt)
+                && receipt == work.Combine(ServicingWorkspace.UsbMediaReceiptFileName)
+                && s.Parameters.TryGetValue(StageParams.SourceIsoSha256, out string? sourceSha)
+                && sourceSha is { Length: 64 }
+                && s.Parameters.TryGetValue(StageParams.WimIndex, out string? publishIndex)
+                && publishIndex == "3");
+        string written = File.ReadAllText(work.Combine("unattend.xml"));
+        Assert.DoesNotContain("windowsPE", written, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -386,27 +379,5 @@ public class WinPeApplyPlanTests
 
         Assert.NotNull(dir);
         return Path.Combine([dir.FullName, .. parts]);
-    }
-
-    private static string NewTempDir()
-    {
-        string path = Path.Combine(Path.GetTempPath(), "winmint-s2-winpe-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(path);
-        return path;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch
-        {
-            // ponytail: best-effort temp cleanup
-        }
     }
 }

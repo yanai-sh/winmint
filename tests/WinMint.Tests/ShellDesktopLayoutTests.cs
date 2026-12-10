@@ -2,7 +2,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class ShellDesktopLayoutTests
+public sealed class ShellDesktopLayoutTests
 {
     [Fact]
     public void BuildKomorebiMonitorsJson_emits_four_bsp_workspaces_per_monitor()

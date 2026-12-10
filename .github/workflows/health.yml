@@ -18,9 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Setup WinMint toolchain
+        uses: ./.github/actions/setup-winmint
+        with:
+          install-dotnet: "false"
+
       - name: Run live quality check
         shell: pwsh
-        run: pwsh -NoProfile -File tools/ci/Invoke-HealthCheck.ps1 -Mode Quality
+        run: '& ./tools/ci/Invoke-HealthCheck.ps1 -Mode Quality'
 
       - name: Upload quality transcript
         if: always()
@@ -39,14 +44,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup .NET 11 (latest preview on channel)
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        with:
-          dotnet-version: "11.0.x"
+      - name: Setup WinMint toolchain
+        uses: ./.github/actions/setup-winmint
 
       - name: Reconcile live package catalog
         shell: pwsh
-        run: pwsh -NoProfile -File tools/ci/Invoke-HealthCheck.ps1 -Mode Packages
+        run: '& ./tools/ci/Invoke-HealthCheck.ps1 -Mode Packages'
 
       - name: Upload package reconciliation evidence
         if: always()

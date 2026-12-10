@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 # WinMint no-clone bootstrap: download verified toolkit zip, launch Wizard (default) or Cli (-Headless).
 [CmdletBinding()]
 param(
@@ -334,6 +334,31 @@ try {
         $p = Start-Process -FilePath $wizard -WorkingDirectory $toolkitRoot -PassThru -Wait
         $code = $p.ExitCode
     }
+    elseif ($PrimaryGate) {
+        if ([string]::IsNullOrWhiteSpace($SourceIso)) { throw '-SourceIso is required for -PrimaryGate.' }
+        $primaryGateScript = Join-Path $toolkitRoot 'tools\apply\Invoke-PrimaryGate.ps1'
+        if (-not (Test-Path -LiteralPath $primaryGateScript -PathType Leaf)) {
+            throw "Invoke-PrimaryGate.ps1 was not found at '$primaryGateScript'."
+        }
+        $resolvedProfile = if ([string]::IsNullOrWhiteSpace($ProfilePath)) { 'samples/sl7.profile.json' } else { $ProfilePath }
+        # Keep Apply workdir outside TEMP toolkit so Output ISO survives ephemeral cleanup.
+        if ([string]::IsNullOrWhiteSpace($Work)) {
+            $Work = Join-Path $env:LOCALAPPDATA 'WinMint\work\gate-b' # must match Get-WinMintGateBWorkDirectory
+        }
+        $pwshExe = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
+        $gateArgs = @(
+            '-NoProfile', '-File', $primaryGateScript,
+            '-Iso', $SourceIso,
+            '-Work', $Work,
+            '-Profile', $resolvedProfile
+        )
+        Write-WinMintBootstrapLog "Launching Primary Gate: $primaryGateScript -Iso $SourceIso -Work $Work -Profile $resolvedProfile"
+        & $pwshExe @gateArgs
+        $code = $LASTEXITCODE
+        if ($code -eq 0) {
+            Write-WinMintBootstrapLog "Gate B workdir: $Work (Output ISO + evidence). Toolkit session may be deleted next; workdir is kept."
+        }
+    }
     else {
         $cli = Join-Path $toolkitRoot 'bin\cli\WinMint.Cli.exe'
         if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
@@ -350,12 +375,7 @@ try {
             if ([string]::IsNullOrWhiteSpace($SourceIso)) { throw '-SourceIso is required for -Headless build.' }
             # Keep Apply workdir outside TEMP toolkit so Output ISO survives ephemeral cleanup.
             if ([string]::IsNullOrWhiteSpace($Work)) {
-                if ($PrimaryGate) {
-                    $Work = Join-Path $env:LOCALAPPDATA 'WinMint\work\gate-b' # must match Get-WinMintGateBWorkDirectory
-                }
-                else {
-                    $Work = Join-Path $env:LOCALAPPDATA 'WinMint\work\scratch'
-                }
+                $Work = Join-Path $env:LOCALAPPDATA 'WinMint\work\scratch'
             }
             New-Item -ItemType Directory -Force -Path $Work | Out-Null
             $cliArgs.Add('build')
@@ -364,19 +384,10 @@ try {
             $cliArgs.Add($SourceIso)
             $cliArgs.Add('--work')
             $cliArgs.Add($Work)
-            if ($PrimaryGate) {
-                $cliArgs.Add('--image-quality')
-                $cliArgs.Add('Release')
-                $cliArgs.Add('--package-strict')
-                $cliArgs.Add('--package-audit-strict')
-            }
         }
         Write-WinMintBootstrapLog "Launching Cli: $cli $($cliArgs -join ' ')"
         & $cli @cliArgs
         $code = $LASTEXITCODE
-        if ($PrimaryGate -and $code -eq 0) {
-            Write-WinMintBootstrapLog "Gate B workdir: $Work (Output ISO + evidence). Toolkit session may be deleted next; workdir is kept."
-        }
     }
 
     if ($sessionRoot) { Remove-WinMintBootstrapSessionRoot -Path $sessionRoot }

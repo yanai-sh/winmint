@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ProfileSecretsTests
+public sealed class ProfileSecretsTests
 {
     [Fact]
     public void TryResolvePasswordPath_joins_relative_to_profile_dir()

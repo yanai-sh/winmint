@@ -9,12 +9,12 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 namespace WinMint.Tests;
 
 /// <summary>Ticket 18 — scoop job at S1 (Plan) + S3 (Run).</summary>
-public class ScoopJobsTests
+public sealed class ScoopJobsTests
 {
     [Fact]
     public void Plan_emits_scoop_batch_job_from_packages_scoop()
     {
-        Profile profile = Parse(MinimalJson(scoop: ["curl"]));
+        Profile profile = Parse(MinimalJson(scoop: ["neovim"]));
 
         Result<BuildArtifacts, Failure> result = BuildPlan.Plan(profile);
 
@@ -22,14 +22,14 @@ public class ScoopJobsTests
         ProvisionJob batch = Assert.Single(result.Value.Jobs.Jobs, j => j.Kind == ProvisionJobKind.ScoopBatch);
         Assert.Equal("scoop.batch", batch.Id);
         Assert.False(batch.NeedsReboot);
-        Assert.Contains("curl", batch.PackageId);
+        Assert.Contains("neovim", batch.PackageId);
         Assert.Contains("main", batch.ScoopBuckets!);
     }
 
     [Fact]
     public void Plan_scoopNeedsReboot_subset_emits_needsReboot()
     {
-        Profile profile = Parse(MinimalJson(scoop: ["curl"], scoopNeedsReboot: ["curl"]));
+        Profile profile = Parse(MinimalJson(scoop: ["neovim"], scoopNeedsReboot: ["neovim"]));
 
         Result<BuildArtifacts, Failure> result = BuildPlan.Plan(profile);
 
@@ -41,7 +41,7 @@ public class ScoopJobsTests
     [Fact]
     public void Plan_scoopNeedsReboot_id_not_in_scoop_fails_closed()
     {
-        Profile profile = Parse(MinimalJson(scoop: ["curl"], scoopNeedsReboot: ["jq"]));
+        Profile profile = Parse(MinimalJson(scoop: ["neovim"], scoopNeedsReboot: ["jq"]));
 
         Result<BuildArtifacts, Failure> result = BuildPlan.Plan(profile);
 

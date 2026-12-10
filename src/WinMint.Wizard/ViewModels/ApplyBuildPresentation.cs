@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 using WinMint.Orchestrator;
 
 namespace WinMint.Wizard.ViewModels;
@@ -22,11 +20,6 @@ internal readonly record struct ApplyBuildPresentation(
 
 internal static class ApplyBuildPresentationFormat
 {
-    private static readonly JsonSerializerOptions FailureJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-    };
-
     internal static ApplyBuildPresentation? FromApplyProgress(
         ApplyProgress? snapshot,
         Func<string, int, IReadOnlyList<ApplyEvent>>? readEventsTail = null,
@@ -77,15 +70,15 @@ internal static class ApplyBuildPresentationFormat
         string? transcriptHint = null;
         if (!string.IsNullOrWhiteSpace(workDirectory))
         {
+            ServicingWorkspace workspace = new(workDirectory);
             if (failed)
             {
-                failureDetail = TryReadFailureMessage(workDirectory);
+                failureDetail = workspace.TryReadFailure()?.Message;
             }
 
-            string transcriptPath = Path.Combine(workDirectory, "dism-transcript.log");
-            if (File.Exists(transcriptPath))
+            if (File.Exists(workspace.DismTranscript))
             {
-                transcriptHint = $"DISM transcript: {transcriptPath}";
+                transcriptHint = $"DISM transcript: {workspace.DismTranscript}";
             }
         }
 
@@ -99,34 +92,4 @@ internal static class ApplyBuildPresentationFormat
             failureDetail,
             transcriptHint);
     }
-
-    private static string? TryReadFailureMessage(string workDirectory)
-    {
-        string path = Path.Combine(workDirectory, ServicingWorkspace.FailureFileName);
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            FailureMessageDto? dto = JsonSerializer.Deserialize<FailureMessageDto>(stream, FailureJsonOptions);
-            return string.IsNullOrWhiteSpace(dto?.Message) ? null : dto.Message.Trim();
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private sealed record FailureMessageDto(string? Message);
 }

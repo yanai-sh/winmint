@@ -7,7 +7,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Issue #136 P0 — host curated defaults expand to Profile ids (no preset names).</summary>
-public class CuratedDefaultsTests
+public sealed class CuratedDefaultsTests
 {
     [Fact]
     public void TryCreate_uses_Comfort_station_seed_for_software()

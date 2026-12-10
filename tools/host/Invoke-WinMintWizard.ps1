@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $repoRoot
+. (Join-Path $PSScriptRoot 'Resolve-WinMintPublishedBinary.ps1')
 
 $wizArgs = [System.Collections.Generic.List[string]]::new()
 foreach ($a in $args) {
@@ -13,7 +14,13 @@ foreach ($a in $args) {
 }
 
 $published = Join-Path $repoRoot 'bin\wizard\WinMint.Wizard.exe'
-if (Test-Path -LiteralPath $published -PathType Leaf) {
+$wizardSourceRoots = @(
+    (Join-Path $repoRoot 'src\WinMint.Wizard'),
+    (Join-Path $repoRoot 'src\WinMint.Orchestrator'),
+    (Join-Path $repoRoot 'src\WinMint.Contracts')
+)
+if ((Test-Path -LiteralPath $published -PathType Leaf) -and
+    (Test-WinMintPublishedBinaryCurrent -PublishedExe $published -SourceRoots $wizardSourceRoots)) {
     & $published @wizArgs
     exit $LASTEXITCODE
 }

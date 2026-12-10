@@ -6,7 +6,7 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $inventory = Join-Path $repo 'tools/release/Get-WinMintReleaseInventory.ps1'
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('winmint-inv-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin\cli'), (Join-Path $root 'bin\wizard'), (Join-Path $root 'artifacts\provisioning'), (Join-Path $root 'artifacts\winpe-apply'), (Join-Path $root 'servicing'), (Join-Path $root 'tools\apply') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin\cli'), (Join-Path $root 'bin\wizard'), (Join-Path $root 'artifacts\provisioning'), (Join-Path $root 'artifacts\winpe-apply'), (Join-Path $root 'servicing'), (Join-Path $root 'post-install'), (Join-Path $root 'tools\apply') | Out-Null
 try {
     Set-Content -LiteralPath (Join-Path $root 'bin\cli\WinMint.Cli.exe') -Value 'cli' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $root 'bin\cli\WinMint.Cli.dll') -Value 'cli-dll' -Encoding ascii
@@ -17,6 +17,7 @@ try {
     Set-Content -LiteralPath (Join-Path $root 'artifacts\provisioning\WinMint.Provisioning.exe') -Value 'prov' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $root 'artifacts\winpe-apply\WinMintApply.exe') -Value 'winpe' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $root 'servicing\Mount-InstallWim.ps1') -Value '# kernel' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $root 'post-install\Apply-LivePosture.ps1') -Value '# live' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $root 'Justfile') -Value 'check:' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $root 'config.json') -Value '{}' -Encoding ascii
 
@@ -34,6 +35,8 @@ try {
     if ($byPath['bin/cli/coreclr.dll'].signingCandidate) { throw 'upstream must not be a signing candidate' }
     if ($byPath['servicing/Mount-InstallWim.ps1'].class -cne 'winmint-powershell') { throw 'ps1 class' }
     if ($byPath['servicing/Mount-InstallWim.ps1'].signingCandidate) { throw 'ps1 signing is gated on provider confirmation' }
+    if ($byPath['post-install/Apply-LivePosture.ps1'].class -cne 'winmint-powershell') { throw 'post-install ps1 class' }
+    if ($byPath['post-install/Apply-LivePosture.ps1'].signingCandidate) { throw 'post-install ps1 signing is gated on provider confirmation' }
     if ($byPath['Justfile'].class -cne 'hash-only') { throw 'Justfile class' }
 
     $psSigned = & $inventory -StageRoot $root -Tag 'v1.2.3' -Phase Unsigned -AllowPowerShellSigning
@@ -50,14 +53,26 @@ try {
     if (-not $unknownThrew) { throw 'unknown executable was classified' }
     Remove-Item -LiteralPath (Join-Path $root 'unknown.exe') -Force
 
-    Set-Content -LiteralPath (Join-Path $root 'sneaky.ps1') -Value 'nope' -Encoding ascii
-    $scriptThrew = $false
-    try { & $inventory -StageRoot $root -Tag 'v1.2.3' -Phase Unsigned | Out-Null }
-    catch {
-        $scriptThrew = $true
-        if ([string]$_.Exception.Message -notmatch 'unknown script') { throw }
+    foreach ($disallowedScript in @(
+            'sneaky.ps1',
+            'tools\vm\Invoke-Smoke.ps1',
+            'tools\ci\Invoke-HealthCheck.ps1',
+            'tools\host\Invoke-CheckGate.ps1'
+        )) {
+        $scriptPath = Join-Path $root $disallowedScript
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $scriptPath) | Out-Null
+        Set-Content -LiteralPath $scriptPath -Value 'nope' -Encoding ascii
+        $scriptThrew = $false
+        try { & $inventory -StageRoot $root -Tag 'v1.2.3' -Phase Unsigned | Out-Null }
+        catch {
+            $scriptThrew = $true
+            if ([string]$_.Exception.Message -notmatch 'unknown script') { throw }
+        }
+        finally {
+            Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $scriptThrew) { throw "disallowed script was classified: $disallowedScript" }
     }
-    if (-not $scriptThrew) { throw 'unknown script was classified' }
 
     $compress = Get-Content -LiteralPath (Join-Path $repo 'tools/release/Compress-WinMintRelease.ps1') -Raw
     if ($compress -match 'dotnet') { throw 'Compress-WinMintRelease must not invoke dotnet' }

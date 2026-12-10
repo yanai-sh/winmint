@@ -1,9 +1,10 @@
-using WinMint.Contracts;
+using System.Text;
+
 using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PackageCatalogValidatorTests
+public sealed class PackageCatalogValidatorTests
 {
     [Fact]
     public void Default_embedded_catalog_passes_validator()
@@ -34,10 +35,27 @@ public class PackageCatalogValidatorTests
     }
 
     [Fact]
-    public void FancyWM_is_stub()
+    public void Stub_tool_entry_parses_and_passes_validator()
     {
-        Assert.True(PackageCatalog.Default.TryGetToolByKey("fancywm", out PackageToolEntry? fancywm));
-        Assert.True(fancywm!.IsStub);
+        byte[] json = Encoding.UTF8.GetBytes("""
+            {
+              "tools": {
+                "example-stub": {
+                  "displayName": "Example Stub",
+                  "source": "winget",
+                  "id": "Contoso.ExampleStub",
+                  "stub": true,
+                  "architectures": ["arm64"]
+                }
+              }
+            }
+            """);
+        Result<PackageCatalog, Failure> loaded = PackageCatalog.TryLoadFromJson(json);
+        Assert.True(loaded.IsOk, loaded.IsOk ? null : loaded.Error.Message);
+        Assert.Empty(loaded.Value.Validate());
+        Assert.True(loaded.Value.TryGetToolByKey("example-stub", out PackageToolEntry? stub));
+        Assert.True(stub!.IsStub);
+        Assert.Equal(PackageToolSource.Winget, stub.Source);
+        Assert.Equal("Contoso.ExampleStub", stub.InstallId);
     }
-
 }

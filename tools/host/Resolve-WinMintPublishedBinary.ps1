@@ -15,8 +15,9 @@ function Test-WinMintPublishedBinaryCurrent {
         if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
             continue
         }
-        $stale = Get-ChildItem -LiteralPath $root -Filter '*.cs' -Recurse -File -ErrorAction SilentlyContinue |
+        $stale = Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object {
+                $_.Extension -in @('.cs', '.axaml') -and
                 $_.FullName -notmatch '[\\/](obj|bin)[\\/]' -and
                 $_.LastWriteTimeUtc -le $now -and
                 $_.LastWriteTimeUtc -gt $published

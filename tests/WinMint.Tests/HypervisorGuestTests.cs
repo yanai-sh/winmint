@@ -2,7 +2,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class HypervisorGuestTests
+public sealed class HypervisorGuestTests
 {
     [Fact]
     public void HyperV_virtual_machine_is_guest()

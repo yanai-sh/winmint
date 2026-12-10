@@ -1,6 +1,6 @@
 namespace WinMint.Tests;
 
-public class DesktopAssetTests
+public sealed class DesktopAssetTests
 {
     [Theory]
     [InlineData("native")]

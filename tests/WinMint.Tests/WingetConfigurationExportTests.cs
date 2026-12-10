@@ -3,7 +3,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class WingetConfigurationExportTests
+public sealed class WingetConfigurationExportTests
 {
     [Fact]
     public void ExportPlan_writes_configuration_winget_beside_import()
@@ -41,7 +41,7 @@ public class WingetConfigurationExportTests
         Profile profile = Lab() with { WingetPackages = [] };
         Result<HostPlan, HostComposeError> host = HostCompile.PlanDocument(
             profile,
-            new HostComposeOptions(ImageArchitecture: "amd64"));
+            new HostComposeOptions(ImageArchitecture: "amd64", PackageCatalog: TestCatalogs.WithAmd64()));
         Assert.True(host.IsOk, host.IsOk ? null : host.Error.Message);
         Assert.True(
             host.Value.Artifacts.WingetImportJson is null

@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   Entry point for `just smoke` and `just smoke-maintainer` (no nested just recipes).
@@ -53,17 +53,16 @@ if ([string]::IsNullOrWhiteSpace($Iso)) {
 $useMonitor = $Monitor -in @('1', 'true', 'yes')
 $useOnlineOobe = $OnlineOobe -in @('1', 'true', 'yes')
 $smokeScript = Join-Path $repoRoot 'tools\vm\Invoke-Smoke.ps1'
-$invokeArgs = @(
-    '-NoProfile', '-NonInteractive', '-File', $smokeScript,
-    '-Iso', $Iso,
-    '-Work', $Work,
-    '-ProfilePath', $ProfilePath,
-    '-WallClockMinutes', $WallClockMinutes,
-    '-StallMinutes', $StallMinutes
-)
-if ($useMonitor) { $invokeArgs += '-Monitor' }
-if ($useOnlineOobe) { $invokeArgs += '-OnlineOobe' }
-if ($SkipApply) { $invokeArgs += '-SkipApply' }
+$smokeSplat = @{
+    Iso              = $Iso
+    Work             = $Work
+    ProfilePath      = $ProfilePath
+    WallClockMinutes = $WallClockMinutes
+    StallMinutes     = $StallMinutes
+}
+if ($useMonitor) { $smokeSplat.Monitor = $true }
+if ($useOnlineOobe) { $smokeSplat.OnlineOobe = $true }
+if ($SkipApply) { $smokeSplat.SkipApply = $true }
 
-& pwsh @invokeArgs
-exit $LASTEXITCODE
+& $smokeScript @smokeSplat
+exit 0

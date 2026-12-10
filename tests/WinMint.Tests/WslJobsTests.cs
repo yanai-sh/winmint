@@ -9,7 +9,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 namespace WinMint.Tests;
 
 /// <summary>WSL jobs — Microsoft Dev Config platform → reboot → distro semantics.</summary>
-public class WslJobsTests
+public sealed class WslJobsTests
 {
     [Fact]
     public void Plan_emits_wsl_platform_before_distro_jobs()

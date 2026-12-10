@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 # Disk-boot / DVD / RAM policy from native signals (Get-VHD FileSize, Heartbeat).
 # Prefer-HDD must not eject — ejecting on VM Stopping races WinPE wpeutil reboot
 # and surfaces Boot Manager 0xc0000178 STATUS_NO_MEDIA.
@@ -9,10 +9,12 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repo 'tools/vm/SmokeStatus.ps1')
 
 $smoke = Get-Content -LiteralPath (Join-Path $repo 'tools/vm/Invoke-Smoke.ps1') -Raw -Encoding utf8
-if ($smoke -notmatch 'Get-SmokeVmStartupBytes') { throw 'Invoke-Smoke must use Get-SmokeVmStartupBytes' }
+$vmLifecycle = Get-Content -LiteralPath (Join-Path $repo 'tools/vm/SmokeVmLifecycle.ps1') -Raw -Encoding utf8
+$guestProbe = Get-Content -LiteralPath (Join-Path $repo 'tools/vm/SmokeGuestProbe.ps1') -Raw -Encoding utf8
+if ($vmLifecycle -notmatch 'Get-SmokeVmStartupBytes') { throw 'SmokeVmLifecycle must use Get-SmokeVmStartupBytes' }
 if ($smoke -notmatch 'Get-SmokeWaitTick') { throw 'Invoke-Smoke must use Get-SmokeWaitTick' }
 $preferFn = [regex]::Match(
-    $smoke,
+    $vmLifecycle,
     '(?s)function Prefer-DiskBoot \{.*?function Dismount-InstallDvdWhenWindowsBoots').Value
 if ([string]::IsNullOrWhiteSpace($preferFn)) { throw 'could not slice Prefer-DiskBoot' }
 if ($preferFn -match 'Set-VMDvdDrive') {
@@ -103,11 +105,11 @@ $got = (@($actions) -join '|')
 if ($got -cne $want) { throw "multi-poll action list: $got want $want" }
 
 # Probe gathers evidence only — prefer/eject leaves live in Get-SmokeWaitTick alone.
-if ($smoke -match 'Get-SmokePreferDiskBootDecision|Get-SmokeEjectDvdDecision') {
+if (($smoke + "`n" + $vmLifecycle + "`n" + $guestProbe) -match 'Get-SmokePreferDiskBootDecision|Get-SmokeEjectDvdDecision') {
     throw 'Invoke-Smoke must not re-decide prefer/eject — snap→tick→actions owns that path'
 }
 $probeFn = [regex]::Match(
-    $smoke,
+    $guestProbe,
     '(?ms)function Test-GuestEvidenceReady \{.*?^\}').Value
 if ([string]::IsNullOrWhiteSpace($probeFn)) { throw 'could not slice Test-GuestEvidenceReady' }
 if ($probeFn -match 'Prefer-DiskBoot|Dismount-InstallDvdWhenWindowsBoots') {

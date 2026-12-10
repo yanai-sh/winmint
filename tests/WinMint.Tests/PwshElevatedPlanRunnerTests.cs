@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PwshElevatedPlanRunnerTests
+public sealed class PwshElevatedPlanRunnerTests
 {
     [Fact]
     public void Store_msix_pwsh_is_refused_before_elevation()

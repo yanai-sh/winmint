@@ -6,7 +6,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class ResidueCleanerTests
+public sealed class ResidueCleanerTests
 {
     [Fact]
     public async Task Shell_Complete_invokes_ResidueCleaner_once()

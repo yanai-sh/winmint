@@ -12,5 +12,5 @@ internal static class Program
 
     // Needed for IDE previewer infrastructure.
     public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>().UsePlatformDetect();
+        AppBuilder.Configure<App>().UseWin32().UseSkia();
 }

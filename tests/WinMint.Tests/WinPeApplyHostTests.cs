@@ -2,7 +2,7 @@ using WinMint.WinPeApply;
 
 namespace WinMint.Tests;
 
-public class WinPeApplyHostTests
+public sealed class WinPeApplyHostTests
 {
     [Theory]
     [InlineData("0123456789abcdef0123456789abcdef", true)]
@@ -27,8 +27,7 @@ public class WinPeApplyHostTests
 
             int code = WinPeApplyHost.Dispatch(
                 ["--read-probe-challenge", input, output],
-                () => throw new InvalidOperationException("Probe validation must not start the launcher."),
-                () => throw new InvalidOperationException("Probe validation must not show the splash."));
+                () => throw new InvalidOperationException("Probe validation must not start the launcher."));
 
             Assert.Equal(valid ? 0 : 1, code);
             if (valid)

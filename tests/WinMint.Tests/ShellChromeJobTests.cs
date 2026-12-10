@@ -6,7 +6,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class ShellChromeJobTests
+public sealed class ShellChromeJobTests
 {
     [Fact]
     public void Plan_emits_shell_chrome_after_wsl()
@@ -182,9 +182,9 @@ public class ShellChromeJobTests
     public void ApplyPins_source_does_not_write_policies()
     {
         string chrome = File.ReadAllText(
-            Path.Combine(TestRepo.Root, "src", "WinMint.Provisioning", "Win32ShellChrome.cs"));
+            Path.Combine(TestRepo.Root, "src", "WinMint.Provisioning", "Win32", "Win32ShellChrome.cs"));
         string quiet = File.ReadAllText(
-            Path.Combine(TestRepo.Root, "src", "WinMint.Provisioning", "Win32WorkstationQuiet.cs"));
+            Path.Combine(TestRepo.Root, "src", "WinMint.Provisioning", "Win32", "Win32WorkstationQuiet.cs"));
         Assert.DoesNotContain(@"Software\Policies\Microsoft\Windows\Explorer", chrome, StringComparison.Ordinal);
         Assert.DoesNotContain("ConfigureStartPins", chrome, StringComparison.Ordinal);
         Assert.DoesNotContain("DisableSearchBoxSuggestions", quiet, StringComparison.Ordinal);

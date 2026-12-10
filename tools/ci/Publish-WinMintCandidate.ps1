@@ -41,12 +41,17 @@ try {
     $originalTagRef = (git rev-parse "refs/tags/$tag" 2>$null).Trim().ToLowerInvariant()
     $originalTagCommit = (git rev-parse "refs/tags/$tag^{commit}" 2>$null).Trim().ToLowerInvariant()
     $hadTag = $originalTagRef -match '^[0-9a-f]{40}$' -and $originalTagCommit -match '^[0-9a-f]{40}$'
-    git tag --force $tag HEAD | Out-Null
+    git -c tag.gpgsign=false tag --force $tag HEAD | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not create candidate tag: $LASTEXITCODE" }
 
     & (Join-Path $repoRoot 'tools\release\Publish-WinMintRelease.ps1') `
         -Tag $tag -StageRoot $stageFull -Runtime win-arm64 -Configuration Release
     if ($LASTEXITCODE -ne 0) { throw "Candidate publish failed: $LASTEXITCODE" }
+
+    . (Join-Path $repoRoot 'tools\release\Get-WinMintReleaseVersion.ps1')
+    $candidateVersion = Convert-WinMintReleaseTag -Tag $tag -Commit $commit
+    & (Join-Path $repoRoot 'tools\release\Test-WinMintVersionMetadata.ps1') `
+        -StageRoot $stageFull -Version $candidateVersion
 
     $inventoryPath = Join-Path $proofFull 'candidate-inventory.json'
     $doc = & (Join-Path $repoRoot 'tools\release\Get-WinMintReleaseInventory.ps1') `

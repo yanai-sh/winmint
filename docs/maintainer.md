@@ -12,7 +12,7 @@ Use `just`, PowerShell 7.6+, and the [.NET SDK pinned for this checkout](../glob
 - Use `just host-apply` for offline Apply evidence and `just primary-gate` plus `just primary-gate-assert` for Gate B. These recipes exercise the build host. The Output ISO is for Hyper-V/DVD validation.
 - Let one operator own an Apply or Smoke run and its workspace. Collect evidence before cleaning up. Smoke writes an assertion summary and a run manifest under `smoke-evidence/`.
 - The SL7 wall clock can jump. Prefer Smoke's monotonic elapsed timers over file timestamps. The stall budget can restart when the harness sees progress.
-- Use `just maintainer-check` for the ISO and Catalog advisory or `just quality-check` for Catalog alone. The [health workflow](../.github/workflows/health.yml) runs the Catalog check in CI.
+- Use `just maintainer-check` for the ISO and Catalog advisory, `just quality-check` for Catalog alone, or `just packages-check` to reconcile the live package catalog. The [health workflow](../.github/workflows/health.yml) runs both the `quality` (Catalog) and `packages` (live package catalog reconciliation) jobs in CI.
 
 ## USB media
 

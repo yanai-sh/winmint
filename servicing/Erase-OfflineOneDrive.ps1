@@ -1,9 +1,10 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 param(
     [Parameter(Mandatory)] [string] $MountDir
 )
 # Offline OneDrive erase: delete Setup stubs + clear Run/RunOnce hooks so Setup never ships in the ISO.
 # Known Folder paths stay under %USERPROFILE% via StampOfflineDefaultUser (ProductPosture), not here.
+. (Join-Path $PSScriptRoot 'OfflineRegistry.ps1')
 
 function Remove-TrustedInstallerFile {
     [CmdletBinding(SupportsShouldProcess)]
@@ -51,38 +52,18 @@ function Clear-WinMintOfflineOneDriveRun {
     }
 }
 
-function Invoke-OfflineHiveLoad {
-    param(
-        [Parameter(Mandatory)] [string] $HiveKey,
-        [Parameter(Mandatory)] [string] $HivePath
-    )
-    if (-not (Test-Path -LiteralPath $HivePath -PathType Leaf)) { throw "hive missing: $HivePath" }
-    Write-Output "REG LOAD $HiveKey"
-    & reg.exe load $HiveKey $HivePath
-    if ($LASTEXITCODE -ne 0) { throw "reg load failed: $HiveKey exit $LASTEXITCODE" }
-}
-
-function Invoke-OfflineHiveUnload {
-    param([Parameter(Mandatory)] [string] $HiveKey)
-    [gc]::Collect()
-    [gc]::WaitForPendingFinalizers()
-    Start-Sleep -Milliseconds 500
-    & reg.exe unload $HiveKey
-    if ($LASTEXITCODE -ne 0) { throw "reg unload failed: $HiveKey exit $LASTEXITCODE" }
-}
-
 foreach ($rel in @(
         'Windows\System32\OneDriveSetup.exe',
         'Windows\SysWOW64\OneDriveSetup.exe'
     )) {
-    Remove-TrustedInstallerFile -Path (Join-Path $mountDir $rel)
+    Remove-TrustedInstallerFile -Path (Join-Path $MountDir $rel)
 }
 
 foreach ($rel in @(
         'Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\OneDrive.lnk',
         'Users\Default\Desktop\OneDrive.lnk'
     )) {
-    $lnk = Join-Path $mountDir $rel
+    $lnk = Join-Path $MountDir $rel
     if (Test-Path -LiteralPath $lnk -PathType Leaf) {
         Remove-Item -LiteralPath $lnk -Force
         Write-Output "onedrive erase deleted: $lnk"
@@ -90,7 +71,7 @@ foreach ($rel in @(
 }
 
 $softKey = 'HKLM\WinMintOdSoft'
-Invoke-OfflineHiveLoad -HiveKey $softKey -HivePath (Join-Path $mountDir 'Windows\System32\config\SOFTWARE')
+Invoke-WinMintOfflineHiveLoad -HiveKey $softKey -HivePath (Join-Path $MountDir 'Windows\System32\config\SOFTWARE')
 try {
     foreach ($sub in @(
             'Microsoft\Windows\CurrentVersion\Run',
@@ -102,11 +83,11 @@ try {
     }
 }
 finally {
-    Invoke-OfflineHiveUnload -HiveKey $softKey
+    Invoke-WinMintOfflineHiveUnload -HiveKey $softKey
 }
 
 $duKey = 'HKLM\WinMintOdDU'
-Invoke-OfflineHiveLoad -HiveKey $duKey -HivePath (Join-Path $mountDir 'Users\Default\NTUSER.DAT')
+Invoke-WinMintOfflineHiveLoad -HiveKey $duKey -HivePath (Join-Path $MountDir 'Users\Default\NTUSER.DAT')
 try {
     foreach ($sub in @(
             'SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
@@ -116,7 +97,7 @@ try {
     }
 }
 finally {
-    Invoke-OfflineHiveUnload -HiveKey $duKey
+    Invoke-WinMintOfflineHiveUnload -HiveKey $duKey
 }
 
 Write-Output 'EraseOfflineOneDrive ok'

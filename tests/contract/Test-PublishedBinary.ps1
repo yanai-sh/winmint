@@ -47,6 +47,16 @@ try {
     if ($cli -notmatch 'Test-WinMintPublishedBinaryCurrent') {
         throw 'Test-PublishedBinary: Invoke-WinMintCli must skip a stale bin\cli'
     }
+
+    $hostApply = Get-Content -LiteralPath (Join-Path $repo 'tools\apply\Invoke-HostApply.ps1') -Raw -Encoding utf8
+    if ($hostApply -notmatch 'Test-WinMintPublishedBinaryCurrent') {
+        throw 'Test-PublishedBinary: Invoke-HostApply must skip a stale bin\cli'
+    }
+
+    $wizard = Get-Content -LiteralPath (Join-Path $repo 'tools\host\Invoke-WinMintWizard.ps1') -Raw -Encoding utf8
+    if ($wizard -notmatch 'Test-WinMintPublishedBinaryCurrent') {
+        throw 'Test-PublishedBinary: Invoke-WinMintWizard must skip a stale bin\wizard'
+    }
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

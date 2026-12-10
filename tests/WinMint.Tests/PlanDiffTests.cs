@@ -3,7 +3,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PlanDiffTests
+public sealed class PlanDiffTests
 {
     [Fact]
     public void Sl7_host_review_empty_optional_packages_and_gate_b_on_release_strict()
@@ -42,7 +42,7 @@ public class PlanDiffTests
         Profile profile = Lab() with
         {
             WingetPackages = [ProductPosture.BraveWingetId, "Anysphere.Cursor"],
-            ScoopPackages = ["curl"],
+            ScoopPackages = ["neovim"],
         };
         Result<BuildArtifacts, Failure> artifacts = BuildPlan.Plan(profile);
         Assert.True(artifacts.IsOk, artifacts.IsOk ? null : artifacts.Error.Message);
@@ -54,13 +54,13 @@ public class PlanDiffTests
         HostReview review = planned.Value.Review;
         Assert.True(review.BraveSelected);
         Assert.Contains("Anysphere.Cursor", review.EffectiveWinget);
-        Assert.Contains("curl", review.EffectiveScoop);
+        Assert.Contains("neovim", review.EffectiveScoop);
         Assert.Empty(review.EffectiveWsl);
 
         string text = review.Diff;
         Assert.Contains("Brave policies — you chose", text, StringComparison.Ordinal);
         Assert.Contains("Winget Anysphere.Cursor — you chose", text, StringComparison.Ordinal);
-        Assert.Contains("Scoop curl — you chose", text, StringComparison.Ordinal);
+        Assert.Contains("Scoop neovim — you chose", text, StringComparison.Ordinal);
     }
 
     [Fact]

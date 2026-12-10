@@ -7,7 +7,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Ticket 22 — Wizard authors packages.* into Profile (S1b compose → Plan).</summary>
-public class WizardPackagesTests
+public sealed class WizardPackagesTests
 {
     private static Profile LabProfile(
         IReadOnlyList<string>? winget = null,
@@ -32,18 +32,18 @@ public class WizardPackagesTests
     public void Serialize_winget_and_scoop_plans_package_jobs()
     {
         Profile profile = LabProfile(
-            winget: ["jqlang.jq"],
-            wingetNeedsReboot: ["jqlang.jq"],
-            scoop: ["curl"],
+            winget: ["Anysphere.Cursor"],
+            wingetNeedsReboot: ["Anysphere.Cursor"],
+            scoop: ["neovim"],
             scoopNeedsReboot: []);
 
         byte[] utf8 = BuildPlan.SerializeProfile(profile);
         string json = Encoding.UTF8.GetString(utf8);
         using JsonDocument doc = JsonDocument.Parse(json);
         JsonElement packages = doc.RootElement.GetProperty("packages");
-        Assert.Equal("jqlang.jq", packages.GetProperty("winget")[0].GetString());
-        Assert.Equal("jqlang.jq", packages.GetProperty("wingetNeedsReboot")[0].GetString());
-        Assert.Equal("curl", packages.GetProperty("scoop")[0].GetString());
+        Assert.Equal("Anysphere.Cursor", packages.GetProperty("winget")[0].GetString());
+        Assert.Equal("Anysphere.Cursor", packages.GetProperty("wingetNeedsReboot")[0].GetString());
+        Assert.Equal("neovim", packages.GetProperty("scoop")[0].GetString());
         Assert.False(packages.TryGetProperty("scoopNeedsReboot", out _));
 
         Result<Profile, IReadOnlyList<DocumentError>> parsed = BuildPlan.TryParseProfile(utf8);
@@ -51,14 +51,14 @@ public class WizardPackagesTests
 
         Result<BuildArtifacts, Failure> planned = BuildPlan.Plan(
             parsed.Value,
-            new RunOptions { ImageArchitecture = "amd64" });
+            new RunOptions { ImageArchitecture = "amd64", PackageCatalog = TestCatalogs.WithAmd64() });
         Assert.True(planned.IsOk, planned.IsOk ? null : $"{planned.Error.Code}: {planned.Error.Message}");
         Assert.Contains(
             planned.Value.Jobs.Jobs,
-            j => j.Kind == ProvisionJobKind.Winget && j.PackageId == "jqlang.jq" && j.NeedsReboot);
+            j => j.Kind == ProvisionJobKind.Winget && j.PackageId == "Anysphere.Cursor" && j.NeedsReboot);
         Assert.Contains(
             planned.Value.Jobs.Jobs,
-            j => j.Kind == ProvisionJobKind.ScoopBatch && j.PackageId!.Contains("curl") && !j.NeedsReboot);
+            j => j.Kind == ProvisionJobKind.ScoopBatch && j.PackageId!.Contains("neovim") && !j.NeedsReboot);
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public class WizardPackagesTests
     [Fact]
     public void Serialize_wingetNeedsReboot_not_in_winget_fails_plan()
     {
-        Profile profile = LabProfile(winget: ["jqlang.jq"], wingetNeedsReboot: ["Microsoft.VisualStudioCode"]);
+        Profile profile = LabProfile(winget: ["Anysphere.Cursor"], wingetNeedsReboot: ["Microsoft.VisualStudioCode"]);
 
         Result<BuildArtifacts, Failure> planned = BuildPlan.Plan(profile);
         Assert.False(planned.IsOk);
@@ -93,7 +93,7 @@ public class WizardPackagesTests
     [Fact]
     public void Serialize_scoopNeedsReboot_not_in_scoop_fails_plan()
     {
-        Profile profile = LabProfile(scoop: ["curl"], scoopNeedsReboot: ["7zip"]);
+        Profile profile = LabProfile(scoop: ["neovim"], scoopNeedsReboot: ["jq"]);
 
         Result<BuildArtifacts, Failure> planned = BuildPlan.Plan(profile);
         Assert.False(planned.IsOk);
@@ -103,7 +103,7 @@ public class WizardPackagesTests
     [Fact]
     public void Serialize_roundtrips_TryParseProfile()
     {
-        Profile profile = LabProfile(winget: ["jqlang.jq"], scoop: ["curl"]);
+        Profile profile = LabProfile(winget: ["Anysphere.Cursor"], scoop: ["neovim"]);
         byte[] utf8 = BuildPlan.SerializeProfile(profile);
         Result<Profile, IReadOnlyList<DocumentError>> parsed = BuildPlan.TryParseProfile(utf8);
         Assert.True(parsed.IsOk);
@@ -115,8 +115,8 @@ public class WizardPackagesTests
     [Fact]
     public void FromMultiline_newline_trim_drops_blanks()
     {
-        IReadOnlyList<string> ids = IdList.FromMultiline("  jqlang.jq\n\ncurl  \r\n\n");
-        Assert.Equal(["jqlang.jq", "curl"], ids);
+        IReadOnlyList<string> ids = IdList.FromMultiline("  Anysphere.Cursor\n\nneovim  \r\n\n");
+        Assert.Equal(["Anysphere.Cursor", "neovim"], ids);
         Assert.Empty(IdList.FromMultiline(null));
         Assert.Empty(IdList.FromMultiline("  \n  "));
     }

@@ -1,11 +1,10 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   Operator entry for maintainer Smoke elevated (Windows Terminal when available).
 
 .DESCRIPTION
-  Owns elevate / wt / transcript / recipe forward. Invoke-SmokeElevated.ps1 is a thin
-  shim for older call sites. Recipe stays the Just positional adapter; Invoke-Smoke is S4.
+  Owns elevate / wt / transcript / recipe forward. Recipe stays the Just positional adapter; Invoke-Smoke is S4.
 
 .EXAMPLE
   pwsh -NoProfile -File tools/vm/Start-SmokeElevated.ps1

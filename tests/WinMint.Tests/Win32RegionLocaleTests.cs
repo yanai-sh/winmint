@@ -9,7 +9,7 @@ namespace WinMint.Tests;
 /// Do not call the locale setter from just check — user locale is host global.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
-public class Win32RegionLocaleTests
+public sealed class Win32RegionLocaleTests
 {
     [Fact]
     public void Read_locale_comes_from_GetUserDefaultLocaleName()

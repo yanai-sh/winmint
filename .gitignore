@@ -50,6 +50,4 @@ BenchmarkDotNet.Artifacts/
 !.agents/skills/dotnet-best-practices/**
 !.agents/skills/microsoft-docs/
 !.agents/skills/microsoft-docs/**
-!.agents/skills/project-structure/
-!.agents/skills/project-structure/**
 skills-lock.json

@@ -2,7 +2,7 @@ using WinMint.WinPeApply;
 
 namespace WinMint.Tests;
 
-public class BrandMarkTests
+public sealed class BrandMarkTests
 {
     [Fact]
     public void Embedded_svg_is_the_readme_dark_lockup()

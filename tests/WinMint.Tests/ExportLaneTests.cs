@@ -3,7 +3,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Image-quality lane owns its ExportWim parameters.</summary>
-public class ExportLaneTests
+public sealed class ExportLaneTests
 {
     [Theory]
     [InlineData(ImageQualityLane.Test, "Test", "fast", "skip")]

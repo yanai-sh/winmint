@@ -5,13 +5,6 @@ namespace WinMint.Wizard;
 /// <summary>Avalonia-free Apply glue over an approved composition.</summary>
 internal static class WizardBuild
 {
-    public static string DefaultWorkDirectory => HostDefaults.DefaultWorkDirectory;
-
-    public static string GateBWorkDirectory => HostDefaults.GateBWorkDirectory;
-
-    public static string ResolveWorkDirectory(ImageQualityLane lane, string? workDirectory = null) =>
-        HostDefaults.ResolveWorkDirectory(lane, workDirectory);
-
     public static async Task<WizardBuildResult> TryApplyAsync(
         HostComposition composition,
         IElevatedPlanRunner? runner = null,

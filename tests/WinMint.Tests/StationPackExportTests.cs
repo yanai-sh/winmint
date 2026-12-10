@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class StationPackExportTests
+public sealed class StationPackExportTests
 {
     [Fact]
     public void ExportStationPack_writes_profile_and_export_plan_siblings()

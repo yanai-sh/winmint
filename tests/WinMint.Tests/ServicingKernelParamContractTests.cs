@@ -9,61 +9,43 @@ using static WinMint.Tests.ImageServicingTestFakes;
 namespace WinMint.Tests;
 
 /// <summary>Issue 105 — materialized stage-param names must equal kernel binder names.</summary>
-public class ServicingKernelParamContractTests
+public sealed class ServicingKernelParamContractTests
 {
     [Fact]
     public async Task Apply_emitted_property_names_equal_kernel_parameter_names_for_every_opcode()
     {
         BuildArtifacts plan = PlanAllOpcodes();
-        string work = Path.Combine(Path.GetTempPath(), "winmint-kernel-params-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        try
+        using TempDir work = new("winmint-kernel-params");
+        RecordingElevatedPlanRunner runner = new();
+        ServicingRun run = new(
+            SourceIsoPath: work.Combine("source.iso"),
+            WorkDirectory: work.FullPath,
+            OutputIsoPath: work.Combine("out.iso"));
+        File.WriteAllText(run.SourceIsoPath, "iso-stub");
+
+        Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
+            plan,
+            run,
+            runner,
+            TestContext.Current.CancellationToken);
+        Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
+
+        HashSet<ServicingOpcode> seen = [];
+        foreach (ServicingStage stage in runner.Stages)
         {
-            RecordingElevatedPlanRunner runner = new();
-            ServicingRun run = new(
-                SourceIsoPath: Path.Combine(work, "source.iso"),
-                WorkDirectory: work,
-                OutputIsoPath: Path.Combine(work, "out.iso"));
-            File.WriteAllText(run.SourceIsoPath, "iso-stub");
-
-            Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
-                plan,
-                run,
-                runner,
-                TestContext.Current.CancellationToken);
-            Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
-
-            HashSet<ServicingOpcode> seen = [];
-            foreach (ServicingStage stage in runner.Stages)
-            {
-                seen.Add(stage.Opcode);
-                string[] emitted = [.. stage.Parameters.Keys
-                    .Order(StringComparer.OrdinalIgnoreCase)
-                    .Select(static n => n.ToLowerInvariant())];
-                string[] kernelParams = [.. KernelParameterNames(KernelPath(stage.Opcode))
-                    .Order(StringComparer.OrdinalIgnoreCase)
-                    .Select(static n => n.ToLowerInvariant())];
-                Assert.Equal(kernelParams, emitted);
-            }
-
-            Assert.Equal(
-                Enum.GetValues<ServicingOpcode>().Order().ToArray(),
-                [.. seen.Order()]);
+            seen.Add(stage.Opcode);
+            string[] emitted = [.. stage.Parameters.Keys
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .Select(static n => n.ToLowerInvariant())];
+            string[] kernelParams = [.. KernelParameterNames(KernelPath(stage.Opcode))
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .Select(static n => n.ToLowerInvariant())];
+            Assert.Equal(kernelParams, emitted);
         }
-        finally
-        {
-            try
-            {
-                if (Directory.Exists(work))
-                {
-                    Directory.Delete(work, recursive: true);
-                }
-            }
-            catch
-            {
-                // ponytail: best-effort temp cleanup
-            }
-        }
+
+        Assert.Equal(
+            Enum.GetValues<ServicingOpcode>().Order().ToArray(),
+            [.. seen.Order()]);
     }
 
     [Fact]

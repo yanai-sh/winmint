@@ -2,7 +2,7 @@ using WinMint.Watch;
 
 namespace WinMint.Tests;
 
-public class WatchSmokeDisplayTests
+public sealed class WatchSmokeDisplayTests
 {
     [Theory]
     [InlineData("continue", "cyan")]

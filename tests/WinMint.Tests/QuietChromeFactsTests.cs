@@ -6,7 +6,7 @@ using WinMint.Contracts;
 namespace WinMint.Tests;
 
 /// <summary>Smoke S4 PS facts must mirror <see cref="QuietChromeFacts"/> (research Alt A adapter).</summary>
-public class QuietChromeFactsTests
+public sealed class QuietChromeFactsTests
 {
     [Fact]
     public void SmokeS4AcceptanceFacts_match_QuietChromeFacts()

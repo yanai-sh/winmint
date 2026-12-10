@@ -70,7 +70,7 @@ if (Test-Path -LiteralPath $desktopSrc) {
 
 $fontsDest = Join-Path $mountDir 'Windows\Fonts'
 New-Item -ItemType Directory -Force -Path $fontsDest | Out-Null
-foreach ($font in @('CascadiaCodeNF.ttf', 'CascadiaMonoNF.ttf')) {
+foreach ($font in @('CascadiaMonoNF.ttf')) {
     $fontSrc = Join-Path $payloadDir (Join-Path 'fonts' $font)
     if (-not (Test-Path -LiteralPath $fontSrc -PathType Leaf)) {
         Write-Error "StagePayload: font missing from payloadDir: $font"

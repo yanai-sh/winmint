@@ -4,7 +4,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class BuildPlanParseTests
+public sealed class BuildPlanParseTests
 {
     [Theory]
     [InlineData("")]

@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   S5 Host Apply: real Apply on the build host → assert apply evidence. No Hyper-V, no bare-metal install.
@@ -72,6 +72,7 @@ Set-Location $repoRoot
 . (Join-Path $repoRoot 'tools\host\Invoke-ArtifactHygiene.ps1') -NoRun
 . (Join-Path $repoRoot 'servicing\Enable-WinMintStayAwake.ps1')
 . (Join-Path $repoRoot 'tools\host\Write-WinMintSourceStamp.ps1')
+. (Join-Path $repoRoot 'tools\host\Resolve-WinMintPublishedBinary.ps1')
 
 $assertScript = Join-Path $PSScriptRoot 'Assert-ApplyEvidence.ps1'
 $runScratchHygiene = $false
@@ -170,7 +171,13 @@ catch {
 
 function Resolve-WinMintCliExe {
     $published = Join-Path $repoRoot 'bin\cli\WinMint.Cli.exe'
-    if (Test-Path -LiteralPath $published -PathType Leaf) {
+    $cliSourceRoots = @(
+        (Join-Path $repoRoot 'src\WinMint.Cli'),
+        (Join-Path $repoRoot 'src\WinMint.Orchestrator'),
+        (Join-Path $repoRoot 'src\WinMint.Contracts')
+    )
+    if ((Test-Path -LiteralPath $published -PathType Leaf) -and
+        (Test-WinMintPublishedBinaryCurrent -PublishedExe $published -SourceRoots $cliSourceRoots)) {
         return $published
     }
     return $null

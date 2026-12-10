@@ -50,11 +50,10 @@ if ($runner -notmatch 'Write-CheckStatus') { throw 'contract runner must write C
 if ($runner -notmatch '-Phase contract') { throw 'contract runner must set phase contract' }
 
 $watch = Get-Content -LiteralPath (Join-Path $repo 'tools\host\Watch-Host.ps1') -Raw -Encoding utf8
-if ($watch -notmatch 'Get-CheckWatchVerdict') { throw 'Watch-Host check must call Get-CheckWatchVerdict' }
-if ($watch -notmatch 'Format-WinMintHostWatch') { throw 'Watch-Host must render via Format-WinMintHostWatch' }
+if ($watch -notmatch 'WinMint\.Watch') { throw 'Watch-Host check must delegate to WinMint.Watch' }
+if ($watch -notmatch '--kind') { throw 'Watch-Host check must pass --kind to WinMint.Watch' }
+if ($watch -notmatch '--path') { throw 'Watch-Host check must pass --path to WinMint.Watch' }
 if ($watch -match 'Get-Date') { throw 'Watch-Host must not use Get-Date as a dashboard clock' }
-if ($watch -notmatch 'doneTicks') { throw 'Watch-Host must tick done' }
-if ($watch -notmatch '-ge 3') { throw 'Watch-Host must exit after three done ticks' }
 
 $just = Get-Content -LiteralPath (Join-Path $repo 'Justfile') -Raw -Encoding utf8
 if ($just -notmatch 'watch-check') { throw 'Justfile must expose watch-check' }

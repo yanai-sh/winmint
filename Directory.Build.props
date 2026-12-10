@@ -16,7 +16,7 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <!-- LangVersion preview compiler waves. AnalysisLevel=preview would set this, but that alias is CA-12 (missing configs). -->
     <WarningLevel>9999</WarningLevel>
-    <!-- AOT-friendly graph; PublishAot is per-project (Provisioning Release). -->
+    <!-- AOT-friendly graph; PublishAot is per-project (Provisioning and WinPeApply Release). -->
     <IsAotCompatible>true</IsAotCompatible>
     <Product>WinMint</Product>
     <Company>WinMint contributors</Company>

@@ -6,7 +6,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Ticket 15 / 25 / issue 56 — host-side Debloat presets expand to remove-lists (not in Profile JSON).</summary>
-public class DebloatPresetTests
+public sealed class DebloatPresetTests
 {
     [Fact]
     public void Expand_acceptance_returns_pinned_acceptance_ids()

@@ -8,7 +8,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class MachineSetupTests
+public sealed class MachineSetupTests
 {
     [Fact]
     public async Task MachineSetup_rejects_defaultuser0_with_AutoAdminLogon()
@@ -257,69 +257,54 @@ public class MachineSetupTests
     [Fact]
     public async Task MachineSetup_wipes_bundle_password_on_disk()
     {
-        string dir = Path.Combine(Path.GetTempPath(), "winmint-wipe-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, "bundle.json");
-        try
-        {
-            File.WriteAllText(
-                path,
-                $$"""
-                {
-                  "schemaVersion": "{{BundleLoader.SchemaVersion}}",
-                  "supervisorPath": {{JsonSerializer.Serialize(WinMint.Orchestrator.ImageServicing.ShellStampGuestPath)}},
-                  "username": "winmint",
-                  "password": "lab-secret",
-                  "dmaEnabled": true,
-                  "settle": null
-                }
-                """);
-            File.WriteAllText(
-                Path.Combine(dir, "jobs.json"),
-                $$"""
-                {
-                  "schemaVersion": "{{BundleLoader.JobsSchemaVersion}}",
-                  "jobs": []
-                }
-                """);
-
-            BundleLoadResult loaded = BundleLoader.LoadFromFile(path);
-            Assert.True(loaded.IsOk, loaded.IsOk ? null : $"{loaded.Error.Code}: {loaded.Error.Message}");
-            ProvisioningBundle bundle = loaded.Value;
-            Assert.Equal("lab-secret", bundle.Account.Password);
-
-            FakeWinlogonRegistry winlogon = new() { Shell = SupervisorPath };
-            SessionResult result = await ProvisioningSession.RunMachineSetupAsync(
-                bundle,
-                Env(
-                    winlogon,
-                    wipeSecrets: _ => BundlePasswordWipe.WipeBundlePassword(path)),
-                TestContext.Current.CancellationToken);
-
-            Assert.Equal(SessionOutcome.Complete, result.Outcome);
-
-            string onDisk = File.ReadAllText(path);
-            Assert.DoesNotContain("lab-secret", onDisk, StringComparison.Ordinal);
-
-            using JsonDocument doc = JsonDocument.Parse(onDisk);
-            Assert.Equal("", doc.RootElement.GetProperty("password").GetString());
-            Assert.Equal("winmint", doc.RootElement.GetProperty("username").GetString());
-
-            BundleLoadResult reloadedResult = BundleLoader.LoadFromFile(path);
-            Assert.True(reloadedResult.IsOk);
-            Assert.Equal("", reloadedResult.Value.Account.Password);
-        }
-        finally
-        {
-            try
+        using TempDir dir = new("winmint-wipe");
+        string path = dir.Combine("bundle.json");
+        File.WriteAllText(
+            path,
+            $$"""
             {
-                Directory.Delete(dir, recursive: true);
+              "schemaVersion": "{{BundleLoader.SchemaVersion}}",
+              "supervisorPath": {{JsonSerializer.Serialize(WinMint.Orchestrator.ImageServicing.ShellStampGuestPath)}},
+              "username": "winmint",
+              "password": "lab-secret",
+              "dmaEnabled": true,
+              "settle": null
             }
-            catch
+            """);
+        File.WriteAllText(
+            dir.Combine("jobs.json"),
+            $$"""
             {
-                // ponytail: best-effort temp cleanup
+              "schemaVersion": "{{BundleLoader.JobsSchemaVersion}}",
+              "jobs": []
             }
-        }
+            """);
+
+        BundleLoadResult loaded = BundleLoader.LoadFromFile(path);
+        Assert.True(loaded.IsOk, loaded.IsOk ? null : $"{loaded.Error.Code}: {loaded.Error.Message}");
+        ProvisioningBundle bundle = loaded.Value;
+        Assert.Equal("lab-secret", bundle.Account.Password);
+
+        FakeWinlogonRegistry winlogon = new() { Shell = SupervisorPath };
+        SessionResult result = await ProvisioningSession.RunMachineSetupAsync(
+            bundle,
+            Env(
+                winlogon,
+                wipeSecrets: _ => BundlePasswordWipe.WipeBundlePassword(path)),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(SessionOutcome.Complete, result.Outcome);
+
+        string onDisk = File.ReadAllText(path);
+        Assert.DoesNotContain("lab-secret", onDisk, StringComparison.Ordinal);
+
+        using JsonDocument doc = JsonDocument.Parse(onDisk);
+        Assert.Equal("", doc.RootElement.GetProperty("password").GetString());
+        Assert.Equal("winmint", doc.RootElement.GetProperty("username").GetString());
+
+        BundleLoadResult reloadedResult = BundleLoader.LoadFromFile(path);
+        Assert.True(reloadedResult.IsOk);
+        Assert.Equal("", reloadedResult.Value.Account.Password);
     }
 
     [Fact]

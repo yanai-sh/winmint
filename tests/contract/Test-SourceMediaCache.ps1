@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'servicing/Initialize-SourceMediaCache.ps1')
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('winmint-source-media-' + [guid]::NewGuid().ToString('N'))
@@ -120,14 +121,6 @@ function Publish-HandEntry {
         }
     }
     ($Manifest | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath (Join-Path $EntryPath 'manifest.json') -Encoding utf8
-}
-
-function Assert-True([bool] $Value, [string] $Case) {
-    if (-not $Value) { throw $Case }
-}
-
-function Assert-False([bool] $Value, [string] $Case) {
-    if ($Value) { throw $Case }
 }
 
 try {
@@ -382,8 +375,7 @@ try {
         Copy-Item -Path (Join-Path $Source '*') -Destination $Destination -Recurse -Force
     }
     Remove-Item -LiteralPath (Join-Path $rebuildEntry 'media\sources\boot.wim') -Force
-    $secondThrow = $false
-    try {
+    Assert-Throws -Action {
         Initialize-WinMintPreparedMedia `
             -SourceIso $rebuildIso `
             -SourceIsoSha256 $rebuildSha `
@@ -392,17 +384,14 @@ try {
             -Schema $schema `
             -CacheRoot $cacheRoot `
             -ExpectedIdentity $expected `
-            -Commands $stillBad | Out-Null
-    }
-    catch { $secondThrow = $true }
-    Assert-True $secondThrow 'still-invalid rebuilt entry did not fail'
+            -Commands $stillBad
+    } -ExpectedPattern 'second prepare refused' -Case 'still-invalid rebuilt entry did not fail'
     if ($script:rebuildExports -ne 1) { throw 'rebuild was attempted more than once' }
 
     $changed = Join-Path $root 'changed.iso'
     Copy-Item -LiteralPath $isoPath -Destination $changed
     [IO.File]::WriteAllBytes($changed, [byte[]](1..32))
-    $sourceThrow = $false
-    try {
+    Assert-Throws -Action {
         Initialize-WinMintPreparedMedia `
             -SourceIso $changed `
             -SourceIsoSha256 $script:sha `
@@ -411,10 +400,8 @@ try {
             -Schema $schema `
             -CacheRoot $cacheRoot `
             -ExpectedIdentity $expected `
-            -Commands $commands | Out-Null
-    }
-    catch { $sourceThrow = $true }
-    Assert-True $sourceThrow 'changed Source ISO bytes were not rechecked'
+            -Commands $commands
+    } -ExpectedPattern 'Source ISO (length|hash) mismatch' -Case 'changed Source ISO bytes were not rechecked'
 
     $esdTree = Join-Path $root 'esd-tree'
     New-Item -ItemType Directory -Force -Path (Join-Path $esdTree 'sources') | Out-Null

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <AssemblyName>WinMintApply</AssemblyName>
     <RootNamespace>WinMint.WinPeApply</RootNamespace>
     <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>

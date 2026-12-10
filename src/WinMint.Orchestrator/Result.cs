@@ -33,3 +33,5 @@ public static class Result
 
     public static Result<TOk, TErr> Fail<TOk, TErr>(TErr error) => Result<TOk, TErr>.FromError(error);
 }
+
+public readonly record struct DocumentError(string Code, string Message, string? Path = null);

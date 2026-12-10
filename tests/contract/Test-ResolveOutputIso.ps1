@@ -3,11 +3,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'tools\Resolve-OutputIso.ps1')
 
-$work = Join-Path ([IO.Path]::GetTempPath()) ('winmint-outiso-' + [guid]::NewGuid().ToString('N'))
+$work = New-ContractTempDir -Prefix 'winmint-outiso'
 try {
-    New-Item -ItemType Directory -Force -Path $work | Out-Null
     $a = Join-Path $work 'winmint_a_Test_20260101-000000.iso'
     $b = Join-Path $work 'winmint_b_Test_20260102-000000.iso'
     Set-Content -LiteralPath $a -Value 'a'
@@ -15,9 +15,9 @@ try {
     (Get-Item -LiteralPath $a).LastWriteTimeUtc = [datetime]::UtcNow
     (Get-Item -LiteralPath $b).LastWriteTimeUtc = [datetime]::UtcNow.AddDays(-1)
 
-    $threw = $false
-    try { Resolve-WinMintOutputIso -WorkDirectory $work | Out-Null } catch { $threw = $true }
-    if (-not $threw) { throw 'Test-ResolveOutputIso: two unnamed ISOs must not pick by LastWriteTime' }
+    Assert-Throws -Action { Resolve-WinMintOutputIso -WorkDirectory $work } `
+        -ExpectedPattern 'Multiple winmint_\*\.iso' `
+        -Case 'Test-ResolveOutputIso: two unnamed ISOs must not pick by LastWriteTime'
 
     @{ outputIsoPath = $b } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $work 'evidence.json') -Encoding utf8
     $hit = Resolve-WinMintOutputIso -WorkDirectory $work

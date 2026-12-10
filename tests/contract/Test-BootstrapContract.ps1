@@ -84,5 +84,12 @@ if ($worker -notmatch '/validate') {
 if ($worker -notmatch 'ValidateOnly') {
     throw 'Worker contract missing: ValidateOnly invoke in /validate wrapper'
 }
+$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+if ($null -ne $nodeCmd) {
+    $nodeOutput = & $nodeCmd.Source --check $workerPath 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "Worker JS syntax check failed ($workerPath): $nodeOutput"
+    }
+}
 
-Write-Host 'Bootstrap contract tests passed.'
+Write-Output 'Bootstrap contract tests passed.'

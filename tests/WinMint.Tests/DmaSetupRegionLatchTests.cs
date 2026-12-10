@@ -4,7 +4,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class DmaSetupRegionLatchTests
+public sealed class DmaSetupRegionLatchTests
 {
     [Fact]
     public void MachineSetup_access_denied_is_soft()

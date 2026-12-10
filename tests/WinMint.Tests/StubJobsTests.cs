@@ -5,7 +5,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class StubJobsTests
+public sealed class StubJobsTests
 {
     [Fact]
     public async Task Shell_invokes_stub_job_as_child_process_after_green_settle()

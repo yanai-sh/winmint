@@ -2,7 +2,7 @@ using WinMint.Wizard;
 
 namespace WinMint.Tests;
 
-public class FlashGuidanceTests
+public sealed class FlashGuidanceTests
 {
     [Fact]
     public void Format_gateB_states_wipe_media_not_primary_proven()

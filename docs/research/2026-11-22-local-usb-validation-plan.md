@@ -1,5 +1,7 @@
 # Local USB validation plan
 
+> Status: historical — superseded by [2026-11-26-winmint-install-validation.md](2026-11-26-winmint-install-validation.md) and [maintainer recipes](../maintainer.md#usb-media).
+
 22 November 2026
 
 The build, USB write, Secure Boot probes, and Windows image application run on maintainer equipment. A fresh Release build with the Surface Laptop 7 profile needs host internet access. PiKVM needs a network route from the build host to the appliance, which can stay on the LAN. The written stick boots and applies Windows with WinPE networking disabled. Budget target internet access for the stock profile's OOBE and FirstLogon. [Maintainer recipes](../maintainer.md#usb-media) · [Quality resolver](../../servicing/Resolve-WinMintQualityUpdate.ps1) · [Surface driver injection](../../servicing/Inject-SurfaceDrivers.ps1) · [WinPE network settings](../../payload/winpe/wpeinit.xml) · [SL7 profile](../../samples/sl7.profile.json)
@@ -32,7 +34,7 @@ Use one committed source baseline and one fresh Apply receipt for the acceptance
 
 ## Running on one Surface
 
-A single-host run can gather a physical Secure Boot result directly from the writable stick. After the unarmed shutdown test, put a fresh 32-character lowercase hexadecimal challenge with no newline in `winmint-boot-probe.txt` at the NTFS payload root, with `winmint-install.txt` absent. Boot the stick again. When the Surface returns to stock Windows, check `winmint-boot-probe.json` for a matching challenge, `result: passed`, and `secureBoot: true`. Preserve that JSON, the build and write evidence, and the recovery materials off the target Windows partition before the install. Remove the probe marker before arming the stick because the launcher gives probe mode precedence. For PiKVM, run the client on another machine if the Surface is also the build host so capture keeps running during reboot. [WinPE probe](../../payload/winpe/LaunchApply.cmd#L358) · [Challenge creation](../../tools/usb/New-UsbMediaTestImage.ps1) · [PiKVM capture](../../tools/usb/Invoke-PiKvmUsbBootProbe.ps1)
+A single-host run can gather a physical Secure Boot result directly from the writable stick. After the unarmed shutdown test, put a fresh 32-character lowercase hexadecimal challenge with no newline in `winmint-boot-probe.txt` at the NTFS payload root, with `winmint-install.txt` absent. Boot the stick again. When the Surface returns to stock Windows, check `winmint-boot-probe.json` for a matching challenge, `result: passed`, and `secureBoot: true`. Preserve that JSON, the build and write evidence, and the recovery materials off the target Windows partition before the install. Remove the probe marker before arming the stick because the launcher gives probe mode precedence. For PiKVM, run the client on another machine if the Surface is also the build host so capture keeps running during reboot. [WinPE probe (`:winmint_boot_probe`)](../../payload/winpe/LaunchApply.cmd) · [Challenge creation](../../tools/usb/New-UsbMediaTestImage.ps1) · [PiKVM capture](../../tools/usb/Invoke-PiKvmUsbBootProbe.ps1)
 
 ## Evidence available today
 

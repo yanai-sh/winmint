@@ -6,7 +6,7 @@ using WinMint.Wizard;
 
 namespace WinMint.Tests;
 
-public class HostCompositionTests
+public sealed class HostCompositionTests
 {
     [Fact]
     public async Task Composition_freezes_review_plan_paths_media_and_profile_bytes()
@@ -136,7 +136,8 @@ public class HostCompositionTests
                     iso,
                     WorkDirectory: Path.Combine(root, "work"),
                     WimIndex: 1,
-                    ImageArchitecture: expected),
+                    ImageArchitecture: expected,
+                    PackageCatalog: TestCatalogs.WithAmd64()),
                 new ArchitectureProbe(reported),
                 cancellationToken: TestContext.Current.CancellationToken);
 

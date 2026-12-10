@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 using Spectre.Console;
 using Spectre.Console.Rendering;
@@ -13,29 +11,27 @@ internal static class Program
 {
     private const int RefreshSeconds = 2;
     private const int DoneTicksToExit = 3;
+    private const string DefaultCheckStatusFileName = "check-status.json";
 
     /// <summary>Unchanged <c>seq=</c> reads before the line says stale. 60 reads at <see cref="RefreshSeconds"/> is the old 120s window.</summary>
-    internal const int StaleAfterUnchangedReads = 60;
+    internal const int StaleAfterUnchangedReads = WatchFrameBuilder.StaleAfterUnchangedReads;
 
     private static int Main(string[] args)
     {
-        if (!TryParseArgs(args, out string work, out string kind, out string priorRunId, out string markerPath))
+        if (!TryParseArgs(args, out string work, out string path, out string kind, out string priorRunId, out string markerPath))
         {
-            AnsiConsole.MarkupLine("[red]Usage:[/] WinMint.Watch --work <dir> [--kind smoke|apply] [--prior-run-id id] [--marker-path file]");
+            AnsiConsole.MarkupLine("[red]Usage:[/] WinMint.Watch (--work <dir> | --path <file>) [--kind smoke|apply|check] [--prior-run-id id] [--marker-path file]");
             return 2;
         }
 
-        if (!Directory.Exists(work))
+        bool isCheck = string.Equals(kind, "check", StringComparison.OrdinalIgnoreCase);
+        bool isSmoke = string.Equals(kind, "smoke", StringComparison.OrdinalIgnoreCase);
+
+        if (!isCheck && !Directory.Exists(work))
         {
             AnsiConsole.MarkupLine($"[red]Work directory not found:[/] {Markup.Escape(work)}");
             return 2;
         }
-
-        work = Path.GetFullPath(work);
-        string applyStatusPath = Path.Combine(work, ServicingWorkspace.ApplyStatusFileName);
-        string smokeStatusPath = Path.Combine(work, "smoke-status.json");
-        bool isSmoke = string.Equals(kind, "smoke", StringComparison.OrdinalIgnoreCase);
-        string title = isSmoke ? $"WinMint host watch — {work}" : $"WinMint apply watch — {work}";
 
         if (!string.IsNullOrWhiteSpace(markerPath))
         {
@@ -56,95 +52,58 @@ internal static class Program
             cts.Cancel();
         };
 
-        System.Diagnostics.Stopwatch? statusAge = null;
-        string lastSmokeFingerprint = string.Empty;
+        if (isCheck)
+        {
+            string checkStatusPath = ResolveCheckStatusPath(work, path);
+            return RunCheckWatch(checkStatusPath, cts.Token);
+        }
+
+        return RunServicingWatch(Path.GetFullPath(work), isSmoke, priorRunId, cts.Token);
+    }
+
+    private static int RunCheckWatch(string checkStatusPath, CancellationToken cancellationToken)
+    {
+        string title = $"WinMint check watch — {checkStatusPath}";
         int doneTicks = 0;
-        long? lastApplySeq = null;
-        int unchangedApplyReads = 0;
 
         try
         {
-            AnsiConsole.Live(new Markup("…"))
-                .AutoClear(false)
-                .Overflow(VerticalOverflow.Ellipsis)
-                .Start(ctx =>
+            RunLoop(update =>
+            {
+                while (!cancellationToken.IsCancellationRequested)
                 {
-                    while (!cts.Token.IsCancellationRequested)
+                    CheckStatusSnap? check = ReadCheckStatus(checkStatusPath);
+                    string phase = check?.Phase ?? string.Empty;
+                    string verdict = CheckWatchDisplay.GetVerdict(phase);
+                    update(CheckWatchDisplay.BuildCheckFrame(
+                        title,
+                        verdict,
+                        phase,
+                        check?.Leaf,
+                        check?.LastHostLine,
+                        check?.Index ?? 0,
+                        check?.Count ?? 0,
+                        WatchFrameBuilder.GetConsoleWidth()));
+
+                    if (string.Equals(verdict, "done", StringComparison.Ordinal))
                     {
-                        ApplyStatusSnap apply = ReadApplyStatus(applyStatusPath);
-                        SmokeStatusSnap? smoke = isSmoke ? ReadSmokeStatus(smokeStatusPath) : null;
-                        string eventsPath = !string.IsNullOrWhiteSpace(apply.Log) ? apply.Log : ApplyEvents.PathFor(work);
-                        // Raw window larger than display: ForDisplay coalesces proofs then TakeLast(40).
-                        IReadOnlyList<ApplyEvent> events = ApplyEvents.ReadTail(eventsPath, maxEvents: 256);
-                        int summaryWidth = Math.Max(24, Math.Min(80, Console.WindowWidth - 44));
-                        IReadOnlyList<ApplyEvent> displayEvents = ApplyEvents.ForDisplay(events);
-
-                        string verdict = string.Empty;
-                        string phase = string.Empty;
-                        int stallLeft = 0;
-                        int wallLeft = 0;
-                        int smokeStatusAgeSeconds = 0;
-                        string lastHostLine = string.Empty;
-                        if (isSmoke && smoke is not null)
+                        doneTicks++;
+                        if (doneTicks >= DoneTicksToExit)
                         {
-                            string fp = $"{smoke.RunId}|{smoke.Phase}|{smoke.UpdatedAt}|{smoke.VmState}|{smoke.VhdFileSizeMB}";
-                            if (!string.Equals(fp, lastSmokeFingerprint, StringComparison.Ordinal))
-                            {
-                                lastSmokeFingerprint = fp;
-                                statusAge = System.Diagnostics.Stopwatch.StartNew();
-                            }
-
-                            smokeStatusAgeSeconds = statusAge is null ? 0 : (int)statusAge.Elapsed.TotalSeconds;
-                            int emptyVhdSeconds = smoke.VmState == "Running" && smoke.VhdFileSizeMB < 1024 ? smokeStatusAgeSeconds : 0;
-                            verdict = GetSmokeWatchVerdict(
-                                smoke.Phase,
-                                smoke.VmState,
-                                smoke.VhdFileSizeMB,
-                                smokeStatusAgeSeconds,
-                                emptyVhdSeconds,
-                                smoke.RunId,
-                                priorRunId);
-                            phase = smoke.Phase;
-                            stallLeft = smoke.StallMinutesLeft;
-                            wallLeft = smoke.WallMinutesLeft;
-                            lastHostLine = smoke.LastHostLine ?? string.Empty;
+                            break;
                         }
-
-                        string alive = NoteApplySeq(apply.Seq, ref lastApplySeq, ref unchangedApplyReads);
-                        double? proofPct = ApplyEvents.TryLatestProofPercent(events);
-                        ctx.UpdateTarget(BuildFrame(
-                            title,
-                            apply.Stage,
-                            alive,
-                            proofPct,
-                            isSmoke,
-                            verdict,
-                            phase,
-                            stallLeft,
-                            wallLeft,
-                            smokeStatusAgeSeconds,
-                            lastHostLine,
-                            displayEvents,
-                            summaryWidth,
-                            work,
-                            events));
-
-                        if (isSmoke && string.Equals(verdict, "done", StringComparison.Ordinal))
-                        {
-                            doneTicks++;
-                            if (doneTicks >= DoneTicksToExit)
-                            {
-                                break;
-                            }
-                        }
-                        else
-                        {
-                            doneTicks = 0;
-                        }
-
-                        Thread.Sleep(TimeSpan.FromSeconds(RefreshSeconds));
                     }
-                });
+                    else
+                    {
+                        doneTicks = 0;
+                    }
+
+                    if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(RefreshSeconds)))
+                    {
+                        break;
+                    }
+                }
+            });
         }
         catch (OperationCanceledException)
         {
@@ -153,6 +112,146 @@ internal static class Program
 
         return 0;
     }
+
+    private static void RunLoop(Action<Action<IRenderable>> loop)
+    {
+        if (Console.IsOutputRedirected)
+        {
+            loop(AnsiConsole.Write);
+            return;
+        }
+
+        AnsiConsole.Live(new Markup("…"))
+            .AutoClear(false)
+            .Overflow(VerticalOverflow.Ellipsis)
+            .Start(ctx => loop(ctx.UpdateTarget));
+    }
+
+    private static int RunServicingWatch(
+        string work,
+        bool isSmoke,
+        string priorRunId,
+        CancellationToken cancellationToken)
+    {
+        ServicingWorkspace workspace = new(work);
+        string smokeStatusPath = Path.Combine(work, "smoke-status.json");
+        string title = isSmoke ? $"WinMint host watch — {work}" : $"WinMint apply watch — {work}";
+
+        System.Diagnostics.Stopwatch? statusAge = null;
+        string lastSmokeFingerprint = string.Empty;
+        int doneTicks = 0;
+        long? lastApplySeq = null;
+        int unchangedApplyReads = 0;
+
+        try
+        {
+            RunLoop(update =>
+            {
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    ApplyProgress? apply = workspace.TryReadProgress(cancellationToken);
+                    SmokeStatusSnap? smoke = isSmoke ? ReadSmokeStatus(smokeStatusPath) : null;
+                    string eventsPath = !string.IsNullOrWhiteSpace(apply?.LogPath)
+                        ? apply.Value.LogPath!
+                        : ApplyEvents.PathFor(work);
+                    // Raw window larger than display: ForDisplay coalesces proofs then TakeLast(40).
+                    IReadOnlyList<ApplyEvent> events = ApplyEvents.ReadTail(eventsPath, maxEvents: 256);
+                    int summaryWidth = Math.Max(24, Math.Min(80, WatchFrameBuilder.GetConsoleWidth() - 44));
+                    IReadOnlyList<ApplyEvent> displayEvents = ApplyEvents.ForDisplay(events);
+
+                    string verdict = string.Empty;
+                    string phase = string.Empty;
+                    int stallLeft = 0;
+                    int wallLeft = 0;
+                    int smokeStatusAgeSeconds = 0;
+                    string lastHostLine = string.Empty;
+                    if (isSmoke && smoke is not null)
+                    {
+                        string fp = $"{smoke.RunId}|{smoke.Phase}|{smoke.UpdatedAt}|{smoke.VmState}|{smoke.VhdFileSizeMB}";
+                        if (!string.Equals(fp, lastSmokeFingerprint, StringComparison.Ordinal))
+                        {
+                            lastSmokeFingerprint = fp;
+                            statusAge = System.Diagnostics.Stopwatch.StartNew();
+                        }
+
+                        smokeStatusAgeSeconds = statusAge is null ? 0 : (int)statusAge.Elapsed.TotalSeconds;
+                        int emptyVhdSeconds = smoke.VmState == "Running" && smoke.VhdFileSizeMB < 1024 ? smokeStatusAgeSeconds : 0;
+                        verdict = GetSmokeWatchVerdict(
+                            smoke.Phase,
+                            smoke.VmState,
+                            smoke.VhdFileSizeMB,
+                            smokeStatusAgeSeconds,
+                            emptyVhdSeconds,
+                            smoke.RunId,
+                            priorRunId);
+                        phase = smoke.Phase;
+                        stallLeft = smoke.StallMinutesLeft;
+                        wallLeft = smoke.WallMinutesLeft;
+                        lastHostLine = smoke.LastHostLine ?? string.Empty;
+                    }
+
+                    string alive = NoteApplySeq(apply?.Seq, ref lastApplySeq, ref unchangedApplyReads);
+                    double? proofPct = ApplyEvents.TryLatestProofPercent(events);
+                    update(BuildFrame(
+                        title,
+                        apply?.Stage ?? string.Empty,
+                        alive,
+                        proofPct,
+                        isSmoke,
+                        verdict,
+                        phase,
+                        stallLeft,
+                        wallLeft,
+                        smokeStatusAgeSeconds,
+                        lastHostLine,
+                        displayEvents,
+                        summaryWidth,
+                        workspace,
+                        events));
+
+                    if (isSmoke && string.Equals(verdict, "done", StringComparison.Ordinal))
+                    {
+                        doneTicks++;
+                        if (doneTicks >= DoneTicksToExit)
+                        {
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        doneTicks = 0;
+                    }
+
+                    if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(RefreshSeconds)))
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Ctrl+C
+        }
+
+        return 0;
+    }
+
+    internal static string FormatAlive(int unchangedReads) =>
+        WatchFrameBuilder.FormatAlive(unchangedReads);
+
+    internal static string ResolveCheckStatusPath(string work, string path)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            return Path.GetFullPath(path);
+        }
+
+        return Path.Combine(Path.GetFullPath(work), DefaultCheckStatusFileName);
+    }
+
+    internal static CheckStatusSnap? ReadCheckStatus(string path) =>
+        SmokeWatchVerdict.ReadCheckStatus(path);
 
     private static Rows BuildFrame(
         string title,
@@ -168,87 +267,27 @@ internal static class Program
         string lastHostLine,
         IReadOnlyList<ApplyEvent> displayEvents,
         int summaryWidth,
-        string work,
-        IReadOnlyList<ApplyEvent> events)
-    {
-        List<IRenderable> header = [new Markup($"[bold]{Markup.Escape(title)}[/]")];
-        if (isSmoke)
-        {
-            header.Add(new Markup(SmokeWatchDisplay.BuildSmokeHeaderMarkup(
-                verdict, phase, stallLeft, wallLeft, smokeStatusAgeSeconds)));
-            if (SmokeWatchDisplay.IsAlarmVerdict(verdict) && !string.IsNullOrWhiteSpace(lastHostLine))
-            {
-                int clipWidth = Math.Max(24, Math.Min(80, Console.WindowWidth - 44));
-                string clipped = SmokeWatchDisplay.ClipHostLine(lastHostLine.Trim(), clipWidth);
-                header.Add(new Markup($"last  {Markup.Escape(clipped)}"));
-            }
-        }
+        ServicingWorkspace workspace,
+        IReadOnlyList<ApplyEvent> events) =>
+        WatchFrameBuilder.BuildFrame(
+            title,
+            applyStage,
+            alive,
+            proofPct,
+            isSmoke,
+            verdict,
+            phase,
+            stallLeft,
+            wallLeft,
+            smokeStatusAgeSeconds,
+            lastHostLine,
+            displayEvents,
+            summaryWidth,
+            workspace,
+            events);
 
-        applyStage ??= string.Empty;
-        displayEvents ??= [];
-        events ??= [];
-
-        string stageLine = string.IsNullOrWhiteSpace(applyStage) ? "-" : applyStage;
-        string proof = proofPct is null ? string.Empty : $"  proof {proofPct.Value:0.#}%";
-        header.Add(new Markup($"stage [cyan]{Markup.Escape(stageLine)}[/]  {Markup.Escape(alive)}{proof}"));
-
-        Table table = new();
-        table.AddColumn("Time", c => c.NoWrap());
-        table.AddColumn("Opcode", c => c.NoWrap());
-        table.AddColumn("Outcome", c => c.NoWrap().Width(6));
-        table.AddColumn("Summary");
-        table.Border(TableBorder.Rounded);
-        foreach (ApplyEvent ev in displayEvents)
-        {
-            (string time, string opcode, string outcome, string summary) = ApplyWatchDisplay.Cells(ev, summaryWidth);
-            table.AddRow(
-                new Markup(Markup.Escape(time)),
-                new Markup(Markup.Escape(opcode)),
-                ApplyWatchDisplay.ColorOutcome(outcome),
-                new Markup(Markup.Escape(summary)));
-        }
-
-        string footer = "[dim]Ctrl+C to quit[/]";
-        ApplyEvent? lastFail = events.LastOrDefault(e =>
-            e is not null
-            && string.Equals(e.Kind, "opcode.end", StringComparison.Ordinal)
-            && string.Equals(e.Outcome, "fail", StringComparison.Ordinal));
-        if (lastFail is not null)
-        {
-            string hint = lastFail.Error?.TranscriptHint ?? lastFail.Error?.Message ?? lastFail.Summary ?? "failed";
-            footer = $"[red]{Markup.Escape(hint)}[/]  " + footer;
-        }
-        else if (applyStage.StartsWith("failed", StringComparison.OrdinalIgnoreCase))
-        {
-            string failPath = Path.Combine(work, ServicingWorkspace.FailureFileName);
-            footer = File.Exists(failPath)
-                ? $"[red]see {Markup.Escape(failPath)}[/]  " + footer
-                : "[red]Apply failed[/]  " + footer;
-        }
-
-        return new Rows([.. header, new Rule(), table, new Markup(footer)]);
-    }
-
-    internal static string FormatAlive(int unchangedReads) =>
-        unchangedReads > StaleAfterUnchangedReads ? "status stale" : "alive";
-
-    private static string NoteApplySeq(long? seq, ref long? lastSeq, ref int unchangedReads)
-    {
-        if (seq is not long current)
-        {
-            return "alive -";
-        }
-
-        if (lastSeq != current)
-        {
-            lastSeq = current;
-            unchangedReads = 0;
-            return FormatAlive(0);
-        }
-
-        unchangedReads++;
-        return FormatAlive(unchangedReads);
-    }
+    private static string NoteApplySeq(long? seq, ref long? lastSeq, ref int unchangedReads) =>
+        WatchFrameBuilder.NoteApplySeq(seq, ref lastSeq, ref unchangedReads);
 
     private static string GetSmokeWatchVerdict(
         string phase,
@@ -257,113 +296,29 @@ internal static class Program
         int statusAgeSeconds,
         int emptyVhdRunningSeconds,
         string statusRunId,
-        string priorRunId)
-    {
-        if (!string.IsNullOrEmpty(priorRunId) && string.Equals(statusRunId, priorRunId, StringComparison.Ordinal))
-        {
-            return "awaiting-run";
-        }
+        string priorRunId) =>
+        SmokeWatchVerdict.GetSmokeWatchVerdict(
+            phase,
+            vmState,
+            vhdFileSizeMb,
+            statusAgeSeconds,
+            emptyVhdRunningSeconds,
+            statusRunId,
+            priorRunId);
 
-        if (phase is "green" or "failed" or "assert")
-        {
-            return "done";
-        }
+    private static SmokeStatusSnap? ReadSmokeStatus(string path) =>
+        SmokeWatchVerdict.ReadSmokeStatus(path);
 
-        if (string.Equals(phase, "apply", StringComparison.Ordinal))
-        {
-            return "continue";
-        }
-
-        if (string.Equals(vmState, "Running", StringComparison.Ordinal)
-            && vhdFileSizeMb < 1024
-            && emptyVhdRunningSeconds >= 480)
-        {
-            return "empty-vhd";
-        }
-
-        if (statusAgeSeconds > 120)
-        {
-            return "harness-stale";
-        }
-
-        return "continue";
-    }
-
-    private static ApplyStatusSnap ReadApplyStatus(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return new ApplyStatusSnap(string.Empty, string.Empty, null);
-        }
-
-        try
-        {
-            string stage = string.Empty;
-            string log = string.Empty;
-            long? seq = null;
-            foreach (string line in File.ReadLines(path))
-            {
-                if (line.StartsWith("stage=", StringComparison.Ordinal))
-                {
-                    stage = line[6..];
-                }
-                else if (line.StartsWith("log=", StringComparison.Ordinal))
-                {
-                    log = line[4..];
-                }
-                else if (line.StartsWith("seq=", StringComparison.Ordinal)
-                    && long.TryParse(line[4..], NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
-                {
-                    seq = parsed;
-                }
-            }
-
-            return new ApplyStatusSnap(stage, log, seq);
-        }
-        catch (IOException)
-        {
-            return new ApplyStatusSnap(string.Empty, string.Empty, null);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return new ApplyStatusSnap(string.Empty, string.Empty, null);
-        }
-    }
-
-    private static SmokeStatusSnap? ReadSmokeStatus(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return JsonSerializer.Deserialize(stream, SmokeStatusJsonContext.Default.SmokeStatusSnap);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private static bool TryParseArgs(
+    internal static bool TryParseArgs(
         string[] args,
         out string work,
+        out string path,
         out string kind,
         out string priorRunId,
         out string markerPath)
     {
         work = string.Empty;
+        path = string.Empty;
         kind = "apply";
         priorRunId = string.Empty;
         markerPath = string.Empty;
@@ -373,6 +328,12 @@ internal static class Program
             if (string.Equals(arg, "--work", StringComparison.Ordinal) && i + 1 < args.Length)
             {
                 work = args[++i];
+                continue;
+            }
+
+            if (string.Equals(arg, "--path", StringComparison.Ordinal) && i + 1 < args.Length)
+            {
+                path = args[++i];
                 continue;
             }
 
@@ -394,23 +355,13 @@ internal static class Program
             }
         }
 
+        if (string.Equals(kind, "check", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.IsNullOrWhiteSpace(path) || !string.IsNullOrWhiteSpace(work);
+        }
+
         return !string.IsNullOrWhiteSpace(work)
             && (string.Equals(kind, "smoke", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(kind, "apply", StringComparison.OrdinalIgnoreCase));
     }
-
-    private readonly record struct ApplyStatusSnap(string Stage, string Log, long? Seq);
 }
-
-internal sealed record SmokeStatusSnap(
-    [property: JsonPropertyName("runId")] string RunId = "",
-    [property: JsonPropertyName("phase")] string Phase = "",
-    [property: JsonPropertyName("updatedAt")] string UpdatedAt = "",
-    [property: JsonPropertyName("vmState")] string VmState = "",
-    [property: JsonPropertyName("vhdFileSizeMB")] int VhdFileSizeMB = 0,
-    [property: JsonPropertyName("stallMinutesLeft")] int StallMinutesLeft = 0,
-    [property: JsonPropertyName("wallMinutesLeft")] int WallMinutesLeft = 0,
-    [property: JsonPropertyName("lastHostLine")] string? LastHostLine = null);
-
-[JsonSerializable(typeof(SmokeStatusSnap))]
-internal sealed partial class SmokeStatusJsonContext : JsonSerializerContext;

@@ -9,7 +9,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class OnlineDebloatPlanTests
+public sealed class OnlineDebloatPlanTests
 {
     [Theory]
     [InlineData(null, true, true, true)]
@@ -123,7 +123,7 @@ public class OnlineDebloatPlanTests
     }
 }
 
-public class OnlineDebloatSessionTests
+public sealed class OnlineDebloatSessionTests
 {
     [Fact]
     public async Task Shell_network_required_offline_fails_after_settle_with_evidence()

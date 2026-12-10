@@ -11,36 +11,106 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Test-WinMintBuildOutputPath {
+    param([Parameter(Mandatory)] [string] $Path)
+
+    $sep = [IO.Path]::DirectorySeparatorChar
+    return $Path.Contains("${sep}obj${sep}", [StringComparison]::Ordinal) -or
+        $Path.Contains("${sep}bin${sep}", [StringComparison]::Ordinal)
+}
+
+function Add-WinMintEmbeddedResourcesFromProject {
+    param(
+        [Parameter(Mandatory)] [string] $Root,
+        [Parameter(Mandatory)] [string] $Project,
+        [Parameter(Mandatory)] [string] $CsprojPath,
+        [Parameter(Mandatory)] [System.Collections.Generic.Dictionary[string, string]] $FilesByKey
+    )
+
+    $csprojDir = [IO.Path]::GetDirectoryName($CsprojPath)
+    if ([string]::IsNullOrWhiteSpace($csprojDir)) {
+        return
+    }
+
+    try {
+        $doc = [System.Xml.Linq.XDocument]::Load($CsprojPath)
+    }
+    catch [System.Xml.XmlException], [System.IO.IOException], [System.UnauthorizedAccessException] {
+        return
+    }
+
+    $splitOptions = [StringSplitOptions]::RemoveEmptyEntries -bor [StringSplitOptions]::TrimEntries
+    foreach ($element in $doc.Descendants()) {
+        if (-not $element.Name.LocalName.Equals('EmbeddedResource', [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+
+        $includeAttr = $element.Attribute('Include')
+        $include = if ($null -ne $includeAttr) { $includeAttr.Value } else { $null }
+        if ([string]::IsNullOrWhiteSpace($include)) {
+            continue
+        }
+
+        foreach ($rawItem in $include.Split([char]';', $splitOptions)) {
+            if ($rawItem.Contains('*', [StringComparison]::Ordinal) -or $rawItem.Contains('?', [StringComparison]::Ordinal)) {
+                continue
+            }
+
+            $resolved = [IO.Path]::GetFullPath([IO.Path]::Combine($csprojDir, $rawItem))
+            if (-not [IO.File]::Exists($resolved)) {
+                continue
+            }
+
+            $relative = [IO.Path]::GetRelativePath($Root, $resolved).Replace('\', '/')
+            $FilesByKey["$Project/$relative"] = $resolved
+        }
+    }
+}
+
 function Get-WinMintSourceTreeDigest {
     param([Parameter(Mandatory)] [string[]] $Roots)
 
-    $files = [System.Collections.Generic.List[object]]::new()
+    $filesByKey = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     foreach ($root in $Roots) {
         if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-        $project = Split-Path -Leaf $root
-        foreach ($file in [IO.Directory]::EnumerateFiles($root, '*.cs', [IO.SearchOption]::AllDirectories)) {
-            if ($file.Contains([IO.Path]::DirectorySeparatorChar + 'obj' + [IO.Path]::DirectorySeparatorChar) -or
-                $file.Contains([IO.Path]::DirectorySeparatorChar + 'bin' + [IO.Path]::DirectorySeparatorChar)) {
+        $project = [IO.DirectoryInfo]::new($root).Name
+        foreach ($file in [IO.Directory]::EnumerateFiles($root, '*', [IO.SearchOption]::AllDirectories)) {
+            if (Test-WinMintBuildOutputPath -Path $file) {
                 continue
             }
+
+            $fileName = [IO.Path]::GetFileName($file)
+            $isCsproj = $fileName.EndsWith('.csproj', [StringComparison]::OrdinalIgnoreCase)
+            $include = $fileName.EndsWith('.cs', [StringComparison]::OrdinalIgnoreCase) -or
+                $isCsproj -or
+                $fileName.Equals('NativeMethods.txt', [StringComparison]::OrdinalIgnoreCase) -or
+                $fileName.Equals('NativeMethods.json', [StringComparison]::OrdinalIgnoreCase)
+            if (-not $include) {
+                continue
+            }
+
             $relative = [IO.Path]::GetRelativePath($root, $file).Replace('\', '/')
-            $files.Add([pscustomobject]@{ Path = "$project/$relative"; Full = $file })
+            $filesByKey["$project/$relative"] = $file
+
+            if ($isCsproj) {
+                Add-WinMintEmbeddedResourcesFromProject -Root $root -Project $project -CsprojPath $file -FilesByKey $filesByKey
+            }
         }
     }
 
-    $ordered = $files.ToArray()
-    [Array]::Sort($ordered, [System.Comparison[object]]{
+    $ordered = [System.Collections.Generic.List[System.Collections.Generic.KeyValuePair[string, string]]]::new($filesByKey)
+    $ordered.Sort([System.Comparison[System.Collections.Generic.KeyValuePair[string, string]]]{
             param($left, $right)
-            [string]::CompareOrdinal([string]$left.Path, [string]$right.Path)
+            [string]::CompareOrdinal($left.Key, $right.Key)
         })
 
     $sha = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
     try {
         $nl = [byte[]](10)
-        foreach ($file in $ordered) {
-            $sha.AppendData([Text.Encoding]::UTF8.GetBytes([string]$file.Path))
+        foreach ($entry in $ordered) {
+            $sha.AppendData([Text.Encoding]::UTF8.GetBytes($entry.Key))
             $sha.AppendData($nl)
-            $sha.AppendData([IO.File]::ReadAllBytes([string]$file.Full))
+            $sha.AppendData([IO.File]::ReadAllBytes($entry.Value))
             $sha.AppendData($nl)
         }
         return [Convert]::ToHexString($sha.GetHashAndReset()).ToLowerInvariant()

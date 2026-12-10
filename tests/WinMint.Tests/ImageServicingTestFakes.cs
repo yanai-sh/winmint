@@ -84,17 +84,6 @@ internal static class ImageServicingTestFakes
         }
     }
 
-    internal sealed class EvidenceElevatedPlanRunner(string evidence) : IElevatedPlanRunner
-    {
-        public Task<Result<ElevatedRunOk, Failure>> ExecuteAsync(
-            ServicingWorkspace workspace,
-            CancellationToken ct)
-        {
-            File.WriteAllText(workspace.Evidence, evidence);
-            return Task.FromResult(Result.Ok<ElevatedRunOk, Failure>(default));
-        }
-    }
-
     internal sealed class SuccessfulElevatedPlanRunner : IElevatedPlanRunner
     {
         public Task<Result<ElevatedRunOk, Failure>> ExecuteAsync(
@@ -127,14 +116,9 @@ internal static class ImageServicingTestFakes
         File.Copy(
             Path.Combine(TestRepo.Root, "servicing", "Write-WinMintApplyEvent.ps1"),
             Path.Combine(servicing, "Write-WinMintApplyEvent.ps1"));
-        string host = Path.Combine(workDirectory, "tools", "host");
-        Directory.CreateDirectory(host);
         File.Copy(
-            Path.Combine(TestRepo.Root, "tools", "host", "Write-WinMintHostProgress.ps1"),
-            Path.Combine(host, "Write-WinMintHostProgress.ps1"));
-        File.Copy(
-            Path.Combine(TestRepo.Root, "tools", "host", "WinMintHostConsole.ps1"),
-            Path.Combine(host, "WinMintHostConsole.ps1"));
+            Path.Combine(TestRepo.Root, "servicing", "Write-ServicingProgress.ps1"),
+            Path.Combine(servicing, "Write-ServicingProgress.ps1"));
 
         const string noOp = """
             param(

@@ -3,7 +3,7 @@ using WinMint.Wizard.ViewModels;
 
 namespace WinMint.Tests;
 
-public class WizardShippingPathTests
+public sealed class WizardShippingPathTests
 {
     [Fact]
     public void Wizard_BuildDraft_delegates_to_shipping_compile()

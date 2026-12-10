@@ -5,7 +5,7 @@ using WinMint.Wizard.ViewModels;
 
 namespace WinMint.Tests;
 
-public class WizardSessionTests
+public sealed class WizardSessionTests
 {
     [Fact]
     public async Task Living_draft_invalidates_and_only_exact_apply_success_clears_approval()
@@ -29,7 +29,7 @@ public class WizardSessionTests
             HostComposition approved = session.TryGetApplyComposition().Value;
 
             long changed = session.UpdateDraft(
-                Profile() with { WingetPackages = ["jqlang.jq"] },
+                Profile() with { WingetPackages = ["Anysphere.Cursor"] },
                 Options(root, iso));
             Assert.True(changed > first);
             Assert.False(session.TryGetApplyComposition().IsOk);
@@ -100,7 +100,7 @@ public class WizardSessionTests
             composeSession.UpdateDraft(Profile(), Options(root, iso));
             Task<Result<HostReview, Failure>> pendingCompose =
                 composeSession.PlanAsync(TestContext.Current.CancellationToken);
-            composeSession.UpdateDraft(Profile() with { WingetPackages = ["jqlang.jq"] }, Options(root, iso));
+            composeSession.UpdateDraft(Profile() with { WingetPackages = ["Anysphere.Cursor"] }, Options(root, iso));
             composeProbe.Complete(iso);
             Result<HostReview, Failure> staleCompose = await pendingCompose;
             Assert.False(staleCompose.IsOk);

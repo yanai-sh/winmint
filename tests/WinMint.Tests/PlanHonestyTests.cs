@@ -6,7 +6,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>#90 plan/build honesty — S1 BuildPlan file/honesty helpers.</summary>
-public class PlanHonestyTests
+public sealed class PlanHonestyTests
 {
     [Fact]
     public void SerializeManifestFile_includes_requiresNetwork()

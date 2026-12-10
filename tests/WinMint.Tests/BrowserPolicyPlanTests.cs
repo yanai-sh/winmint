@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class BrowserPolicyPlanTests
+public sealed class BrowserPolicyPlanTests
 {
     [Fact]
     public void Plan_always_emits_edge_policy_stage_and_product_jobs()

@@ -1,8 +1,9 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'ContractTestHelpers.ps1')
 . (Join-Path $repo 'servicing\Resolve-WinMintQualityUpdate.ps1')
 $fx = Join-Path $repo 'tests\fixtures\catalog'
 $search25 = Get-Content -LiteralPath (Join-Path $fx 'search-25h2-mixed.html') -Raw
@@ -34,43 +35,26 @@ if (-not $skip.Skipped -or $skip.Kb -ne 'KB5121003') {
     throw "Test-QualityCatalog: expected skip at image UBR 9168"
 }
 
-$threw = $false
-try {
+Assert-Throws -Action {
     Resolve-WinMintQualityUpdate -Version '10.0.28000.1' -Architecture 'ARM64' -ImageUbr 1 `
-        -SearchHtml $search25 -DetailsHtml $details | Out-Null
-}
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: expected refuse 26H1 family' }
+        -SearchHtml $search25 -DetailsHtml $details
+} -ExpectedPattern 'No Catalog LCU mapping for Version family 28000' -Case 'Test-QualityCatalog: expected refuse 26H1 family'
 
-$threw = $false
-try {
+Assert-Throws -Action {
     Resolve-WinMintQualityUpdate -Version '10.0.26200.1' -Architecture 'x64' -ImageUbr 1 `
-        -SearchHtml $search25 -DetailsHtml $details | Out-Null
-}
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: expected refuse x64' }
+        -SearchHtml $search25 -DetailsHtml $details
+} -ExpectedPattern "Quality updates require ARM64 \(got 'x64'\)" -Case 'Test-QualityCatalog: expected refuse x64'
 
-$threw = $false
-try {
+Assert-Throws -Action {
     Resolve-WinMintQualityUpdate -Version '10.0.26200.1' -Architecture 'ARM64' -ImageUbr 1 `
-        -SearchHtml $searchJunk -DetailsHtml $details | Out-Null
-}
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: expected refuse 26H1/x64-only fixture' }
+        -SearchHtml $searchJunk -DetailsHtml $details
+} -ExpectedPattern 'Catalog had no ARM64 25H2 Security \(B-release\) Cumulative Update' -Case 'Test-QualityCatalog: expected refuse 26H1/x64-only fixture'
 
 # 24H2 (26100) is out of product scope. Primary train is 26H2 (26300); 25H2 (26200) remains.
-$threw = $false
-try {
+Assert-Throws -Action {
     Resolve-WinMintQualityUpdate -Version '10.0.26100.1' -Architecture 'ARM64' -ImageUbr 1 `
-        -SearchHtml $search25 -DetailsHtml $details | Out-Null
-}
-catch {
-    $threw = $true
-    if ($_.Exception.Message -notmatch 'No Catalog LCU mapping') {
-        throw "Test-QualityCatalog: family 26100 must fail closed on mapping, got: $($_.Exception.Message)"
-    }
-}
-if (-not $threw) { throw 'Test-QualityCatalog: expected family 26100 to fail closed (mapped trains only)' }
+        -SearchHtml $search25 -DetailsHtml $details
+} -ExpectedPattern 'No Catalog LCU mapping' -Case 'Test-QualityCatalog: family 26100 must fail closed on mapping'
 
 # 26H2 retail ISO (family 26300) is the primary train.
 $search26 = @'
@@ -118,34 +102,20 @@ try {
 catch {
     throw "Test-QualityCatalog: 25H2 must accept RollupFix 26100.<ubr>: $($_.Exception.Message)"
 }
-$threw = $false
-try {
+Assert-Throws -Action {
     Test-WinMintRollupFixPresent -GetPackagesText $rollup25 -Family 26200 -Ubr 9168 -Architecture 'x64'
-}
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: RollupFix assert must still require matching arch' }
-$threw = $false
-try {
+} -ExpectedPattern 'DISM /Get-Packages missing RollupFix 26200\.9168 \(x64\)' -Case 'Test-QualityCatalog: RollupFix assert must still require matching arch'
+Assert-Throws -Action {
     Test-WinMintRollupFixPresent -GetPackagesText $rollup25 -Family 26200 -Ubr 9999 -Architecture 'ARM64'
-}
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: RollupFix assert must still require matching UBR' }
+} -ExpectedPattern 'DISM /Get-Packages missing RollupFix 26200\.9999 \(ARM64\)' -Case 'Test-QualityCatalog: RollupFix assert must still require matching UBR'
 
 # Rowless Catalog page (markup change / throttle / outage) must fail closed with the
 # Catalog message, not a null -Rows parameter binding error (22 Aug prove-out failure).
-$threw = $false
-try {
+Assert-Throws -Action {
     Resolve-WinMintQualityUpdate -Version '10.0.26200.1' -Architecture 'ARM64' -ImageUbr 1 `
         -SearchHtml '<html><body>We did not find any results for your search.</body></html>' `
-        -DetailsHtml $details | Out-Null
-}
-catch {
-    $threw = $true
-    if ($_.Exception.Message -notmatch 'Catalog had no ARM64.*parsed 0 Catalog search rows') {
-        throw "Test-QualityCatalog: rowless search must throw the Catalog fail-closed message, got: $($_.Exception.Message)"
-    }
-}
-if (-not $threw) { throw 'Test-QualityCatalog: expected rowless search to throw' }
+        -DetailsHtml $details
+} -ExpectedPattern 'Catalog had no ARM64.*parsed 0 Catalog search rows' -Case 'Test-QualityCatalog: rowless search must throw the Catalog fail-closed message'
 
 # Transient rowless Catalog page: search retries and recovers without caller involvement.
 # Rowless attempts dump the raw HTML for forensics and warn into the stage log.
@@ -240,119 +210,116 @@ $safeOsCab = Select-WinMintCatalogMsuUrl -Urls @(
 if ($safeOsCab -notmatch 'kb5121002-arm64.*\.cab$') {
     throw "Test-QualityCatalog: Safe OS DU cab leaf $safeOsCab"
 }
-$threw = $false
-try {
+Assert-Throws -Action {
     Select-WinMintCatalogMsuUrl -Urls @(
         'https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/x/public/windows11.0-kb5043080-arm64_x.msu'
-    ) -Kb 'KB5121003' | Out-Null
-}
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: expected refuse checkpoint-only dialog for LCU KB' }
+    ) -Kb 'KB5121003'
+} -ExpectedPattern 'Catalog download had no \.msu/\.cab leaf for KB5121003' -Case 'Test-QualityCatalog: expected refuse checkpoint-only dialog for LCU KB'
 
 $poisonRoot = Join-Path ([IO.Path]::GetTempPath()) ('winmint-quality-poison-' + [guid]::NewGuid().ToString('N'))
-$poisonDir = Join-Path $poisonRoot 'KB5121003\arm64\deadbeef'
-New-Item -ItemType Directory -Force -Path $poisonDir | Out-Null
-Set-Content -LiteralPath (Join-Path $poisonDir 'windows11.0-kb5043080-arm64_x.msu') -Value 'not-an-lcu'
-$poisonHit = Resolve-WinMintCachedQualityFile -CacheRoot $poisonRoot -Kb 'KB5121003' -Architecture 'ARM64'
-if ($null -ne $poisonHit) { throw "Test-QualityCatalog: poisoned cache must miss, got $poisonHit" }
-if (Test-Path -LiteralPath $poisonDir) { throw 'Test-QualityCatalog: poison SHA dir must leave the hit path' }
-$quarantined = @(
-    Get-ChildItem -LiteralPath (Join-Path $poisonRoot 'quarantine') -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like 'deadbeef.invalid-*' }
-)
-if ($quarantined.Count -ne 1) {
-    throw "Test-QualityCatalog: expected one quarantined SHA dir, got $($quarantined.Count)"
-}
 $mixedRoot = Join-Path ([IO.Path]::GetTempPath()) ('winmint-quality-mixed-' + [guid]::NewGuid().ToString('N'))
-$goodDir = Join-Path $mixedRoot 'KB5121003\arm64\cafebabe'
-$badDir = Join-Path $mixedRoot 'KB5121003\arm64\deadbeef'
-New-Item -ItemType Directory -Force -Path $goodDir, $badDir | Out-Null
-Set-Content -LiteralPath (Join-Path $goodDir 'windows11.0-kb5121003-arm64_x.msu') -Value 'lcu'
-Set-Content -LiteralPath (Join-Path $badDir 'windows11.0-kb5043080-arm64_x.msu') -Value 'ckpt'
-$mixedHit = Resolve-WinMintCachedQualityFile -CacheRoot $mixedRoot -Kb 'KB5121003' -Architecture 'ARM64'
-if ($mixedHit -notmatch 'kb5121003') { throw "Test-QualityCatalog: mixed cache must hit LCU, got $mixedHit" }
-if (Test-Path -LiteralPath $badDir) { throw 'Test-QualityCatalog: mixed poison SHA dir must leave the hit path' }
-if (-not (Test-Path -LiteralPath $goodDir)) { throw 'Test-QualityCatalog: mixed LCU SHA dir must stay' }
-Remove-Item -LiteralPath $mixedRoot -Recurse -Force
-$writeRefuse = Join-Path $poisonRoot 'windows11.0-kb5043080-arm64_x.msu'
-Set-Content -LiteralPath $writeRefuse -Value 'not-an-lcu'
-$threw = $false
 try {
-    Save-WinMintQualityCacheFile -CacheRoot $poisonRoot -Kb 'KB5121003' -Architecture 'ARM64' -SourcePath $writeRefuse | Out-Null
+    $poisonDir = Join-Path $poisonRoot 'KB5121003\arm64\deadbeef'
+    New-Item -ItemType Directory -Force -Path $poisonDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $poisonDir 'windows11.0-kb5043080-arm64_x.msu') -Value 'not-an-lcu'
+    $poisonHit = Resolve-WinMintCachedQualityFile -CacheRoot $poisonRoot -Kb 'KB5121003' -Architecture 'ARM64'
+    if ($null -ne $poisonHit) { throw "Test-QualityCatalog: poisoned cache must miss, got $poisonHit" }
+    if (Test-Path -LiteralPath $poisonDir) { throw 'Test-QualityCatalog: poison SHA dir must leave the hit path' }
+    $quarantined = @(
+        Get-ChildItem -LiteralPath (Join-Path $poisonRoot 'quarantine') -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'deadbeef.invalid-*' }
+    )
+    if ($quarantined.Count -ne 1) {
+        throw "Test-QualityCatalog: expected one quarantined SHA dir, got $($quarantined.Count)"
+    }
+    $goodDir = Join-Path $mixedRoot 'KB5121003\arm64\cafebabe'
+    $badDir = Join-Path $mixedRoot 'KB5121003\arm64\deadbeef'
+    New-Item -ItemType Directory -Force -Path $goodDir, $badDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $goodDir 'windows11.0-kb5121003-arm64_x.msu') -Value 'lcu'
+    Set-Content -LiteralPath (Join-Path $badDir 'windows11.0-kb5043080-arm64_x.msu') -Value 'ckpt'
+    $mixedHit = Resolve-WinMintCachedQualityFile -CacheRoot $mixedRoot -Kb 'KB5121003' -Architecture 'ARM64'
+    if ($mixedHit -notmatch 'kb5121003') { throw "Test-QualityCatalog: mixed cache must hit LCU, got $mixedHit" }
+    if (Test-Path -LiteralPath $badDir) { throw 'Test-QualityCatalog: mixed poison SHA dir must leave the hit path' }
+    if (-not (Test-Path -LiteralPath $goodDir)) { throw 'Test-QualityCatalog: mixed LCU SHA dir must stay' }
+    $writeRefuse = Join-Path $poisonRoot 'windows11.0-kb5043080-arm64_x.msu'
+    Set-Content -LiteralPath $writeRefuse -Value 'not-an-lcu'
+    Assert-Throws -Action {
+        Save-WinMintQualityCacheFile -CacheRoot $poisonRoot -Kb 'KB5121003' -Architecture 'ARM64' -SourcePath $writeRefuse
+    } -ExpectedPattern 'Refuse quality-cache write: leaf is not KB5121003' -Case 'Test-QualityCatalog: expected refuse writing checkpoint leaf under LCU KB'
 }
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: expected refuse writing checkpoint leaf under LCU KB' }
-Remove-Item -LiteralPath $poisonRoot -Recurse -Force
+finally {
+    Remove-Item -LiteralPath $mixedRoot, $poisonRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # Miss path via fixture acquire — same cache layout, no DownloadDialog / BITS.
 $missRoot = Join-Path ([IO.Path]::GetTempPath()) ('winmint-quality-miss-' + [guid]::NewGuid().ToString('N'))
-$missStage = Join-Path $missRoot 'staging'
-$fxSrc = Join-Path $missRoot 'fixture-src'
-New-Item -ItemType Directory -Force -Path $missStage, $fxSrc | Out-Null
-$fxMsu = Join-Path $fxSrc 'windows11.0-kb5121003-arm64_fixture.msu'
-Set-Content -LiteralPath $fxMsu -Value 'fixture-lcu' -Encoding ascii -NoNewline
-$script:acquireCalls = 0
-$acquired = Get-WinMintCatalogPayload `
-    -UpdateId '00000000-0000-0000-0000-000000000001' `
-    -CacheRoot $missRoot `
-    -Kb 'KB5121003' `
-    -Architecture 'ARM64' `
-    -StagingDir $missStage `
-    -Acquire {
-        param($UpdateId, $Kb, $Architecture, $StagingDir)
-        $script:acquireCalls++
-        Invoke-WinMintFixtureQualityAcquire -FixturePath $fxMsu -Kb $Kb -StagingDir $StagingDir
-    }
-if ($script:acquireCalls -ne 1) {
-    throw "Test-QualityCatalog: miss must call Acquire once, got $($script:acquireCalls)"
-}
-if ($acquired -notmatch '(?i)KB5121003[\\/]arm64[\\/][a-f0-9]{64}[\\/]windows11\.0-kb5121003-arm64_fixture\.msu$') {
-    throw "Test-QualityCatalog: miss must land in quality-cache layout, got $acquired"
-}
-if ((Get-Content -LiteralPath $acquired -Raw) -ne 'fixture-lcu') {
-    throw 'Test-QualityCatalog: miss cache bytes must match fixture'
-}
-$resolvedMiss = Resolve-WinMintCachedQualityFile -CacheRoot $missRoot -Kb 'KB5121003' -Architecture 'ARM64'
-if ($resolvedMiss -ne $acquired) {
-    throw "Test-QualityCatalog: post-miss Resolve must hit acquired path, got $resolvedMiss"
-}
-$hitAgain = Get-WinMintCatalogPayload `
-    -UpdateId '00000000-0000-0000-0000-000000000001' `
-    -CacheRoot $missRoot `
-    -Kb 'KB5121003' `
-    -Architecture 'ARM64' `
-    -StagingDir $missStage `
-    -Acquire {
-        param($UpdateId, $Kb, $Architecture, $StagingDir)
-        $script:acquireCalls++
-        throw 'Test-QualityCatalog: hit must not invoke Acquire'
-    }
-if ($script:acquireCalls -ne 1) {
-    throw "Test-QualityCatalog: hit must skip Acquire (calls=$script:acquireCalls)"
-}
-if ($hitAgain -ne $acquired) {
-    throw "Test-QualityCatalog: hit must return same cache path, got $hitAgain"
-}
-$wrongFx = Join-Path $fxSrc 'windows11.0-kb5043080-arm64_x.msu'
-Set-Content -LiteralPath $wrongFx -Value 'ckpt' -Encoding ascii
-$threw = $false
 try {
-    Invoke-WinMintFixtureQualityAcquire -FixturePath $wrongFx -Kb 'KB5121003' -StagingDir $missStage | Out-Null
+    $missStage = Join-Path $missRoot 'staging'
+    $fxSrc = Join-Path $missRoot 'fixture-src'
+    New-Item -ItemType Directory -Force -Path $missStage, $fxSrc | Out-Null
+    $fxMsu = Join-Path $fxSrc 'windows11.0-kb5121003-arm64_fixture.msu'
+    Set-Content -LiteralPath $fxMsu -Value 'fixture-lcu' -Encoding ascii -NoNewline
+    $script:acquireCalls = 0
+    $acquired = Get-WinMintCatalogPayload `
+        -UpdateId '00000000-0000-0000-0000-000000000001' `
+        -CacheRoot $missRoot `
+        -Kb 'KB5121003' `
+        -Architecture 'ARM64' `
+        -StagingDir $missStage `
+        -Acquire {
+            param($UpdateId, $Kb, $Architecture, $StagingDir)
+            $script:acquireCalls++
+            Invoke-WinMintFixtureQualityAcquire -FixturePath $fxMsu -Kb $Kb -StagingDir $StagingDir
+        }
+    if ($script:acquireCalls -ne 1) {
+        throw "Test-QualityCatalog: miss must call Acquire once, got $($script:acquireCalls)"
+    }
+    if ($acquired -notmatch '(?i)KB5121003[\\/]arm64[\\/][a-f0-9]{64}[\\/]windows11\.0-kb5121003-arm64_fixture\.msu$') {
+        throw "Test-QualityCatalog: miss must land in quality-cache layout, got $acquired"
+    }
+    if ((Get-Content -LiteralPath $acquired -Raw) -ne 'fixture-lcu') {
+        throw 'Test-QualityCatalog: miss cache bytes must match fixture'
+    }
+    $resolvedMiss = Resolve-WinMintCachedQualityFile -CacheRoot $missRoot -Kb 'KB5121003' -Architecture 'ARM64'
+    if ($resolvedMiss -ne $acquired) {
+        throw "Test-QualityCatalog: post-miss Resolve must hit acquired path, got $resolvedMiss"
+    }
+    $hitAgain = Get-WinMintCatalogPayload `
+        -UpdateId '00000000-0000-0000-0000-000000000001' `
+        -CacheRoot $missRoot `
+        -Kb 'KB5121003' `
+        -Architecture 'ARM64' `
+        -StagingDir $missStage `
+        -Acquire {
+            param($UpdateId, $Kb, $Architecture, $StagingDir)
+            $script:acquireCalls++
+            throw 'Test-QualityCatalog: hit must not invoke Acquire'
+        }
+    if ($script:acquireCalls -ne 1) {
+        throw "Test-QualityCatalog: hit must skip Acquire (calls=$script:acquireCalls)"
+    }
+    if ($hitAgain -ne $acquired) {
+        throw "Test-QualityCatalog: hit must return same cache path, got $hitAgain"
+    }
+    $wrongFx = Join-Path $fxSrc 'windows11.0-kb5043080-arm64_x.msu'
+    Set-Content -LiteralPath $wrongFx -Value 'ckpt' -Encoding ascii
+    Assert-Throws -Action {
+        Invoke-WinMintFixtureQualityAcquire -FixturePath $wrongFx -Kb 'KB5121003' -StagingDir $missStage
+    } -ExpectedPattern 'Fixture payload leaf is not KB5121003' -Case 'Test-QualityCatalog: fixture acquire must refuse wrong-KB leaf'
 }
-catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: fixture acquire must refuse wrong-KB leaf' }
-Remove-Item -LiteralPath $missRoot -Recurse -Force
+finally {
+    Remove-Item -LiteralPath $missRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 if (-not (Test-WinMintDownloadWindowsupdateUri -Uri $deliveryMsu)) { throw 'Test-QualityCatalog: delivery host' }
 if (Test-WinMintDownloadWindowsupdateUri -Uri 'https://catalog.update.microsoft.com/DownloadDialog.aspx') {
     throw 'Test-QualityCatalog: Catalog HTML host is not a payload CDN'
 }
-$threw = $false
-try { ConvertFrom-WinMintCatalogDownloadDialog -Text "url:'https://evil.example/payload.msu'" | Out-Null } catch { $threw = $true }
-if (-not $threw) { throw 'Test-QualityCatalog: expected refuse non-WU host' }
+Assert-Throws -Action {
+    ConvertFrom-WinMintCatalogDownloadDialog -Text "url:'https://evil.example/payload.msu'"
+} -ExpectedPattern 'Catalog DownloadDialog returned no Catalog payload URL' -Case 'Test-QualityCatalog: expected refuse non-WU host'
 
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ('winmint-quality-leaf-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$tmp = New-ContractTempDir -Prefix 'winmint-quality-leaf'
 try {
     $missing = @(Get-WinMintQualityPackageLeaf -PackageDir $tmp -Kind boot)
     if ($missing.Count -ne 0) { throw 'Test-QualityCatalog: missing list must be empty' }
@@ -369,9 +336,9 @@ try {
     if (($winre -join ',') -ne 'SSU.cab,SafeOS.cab') {
         throw "Test-QualityCatalog: winre leaves $($winre -join ',')"
     }
-    $threw = $false
-    try { Write-WinMintQualityPackageLeaf -PackageDir $tmp -Kind boot -Leaf @('..\escape.cab') | Out-Null } catch { $threw = $true }
-    if (-not $threw) { throw 'Test-QualityCatalog: expected refuse path leaf' }
+    Assert-Throws -Action {
+        Write-WinMintQualityPackageLeaf -PackageDir $tmp -Kind boot -Leaf @('..\escape.cab')
+    } -ExpectedPattern 'Quality package leaf must be a filename' -Case 'Test-QualityCatalog: expected refuse path leaf'
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

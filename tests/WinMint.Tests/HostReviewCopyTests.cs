@@ -3,7 +3,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class HostReviewCopyTests
+public sealed class HostReviewCopyTests
 {
     [Fact]
     public void QuietBlock_always_lists_product_constants()

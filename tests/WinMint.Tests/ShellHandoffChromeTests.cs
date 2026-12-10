@@ -5,7 +5,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class ShellHandoffChromeTests
+public sealed class ShellHandoffChromeTests
 {
     [Fact]
     public async Task Shell_Complete_waits_for_explorer_reapplies_chrome_then_erases()

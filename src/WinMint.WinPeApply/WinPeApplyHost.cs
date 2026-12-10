@@ -8,7 +8,7 @@ namespace WinMint.WinPeApply;
 /// CREATE_NO_WINDOW-launches LaunchApply.cmd beside it. Failures reopen a console with the log —
 /// disk-guard refusals must stay visible (#119).
 /// ponytail: Native AOT WinExe in WinPE. The boot surface is a fullscreen black window that paints
-/// the embedded dark lockup; LaunchApply stays CreateProcess. If a Source ISO WinPE lacks an API
+/// the embedded brand mark via GDI; LaunchApply stays CreateProcess. If a Source ISO WinPE lacks an API
 /// the runtime needs, replace this host with a C Win32 stub; keep LaunchApply.cmd.
 /// </summary>
 internal static class WinPeApplyHost
@@ -23,18 +23,14 @@ internal static class WinPeApplyHost
     private static int Main(string[] args)
     {
         ApplyBootSplash.EnablePerMonitorV2();
-        return Dispatch(
-            args,
-            () => Run(AppContext.BaseDirectory, holdFailureConsole: true),
-            ApplyBootSplash.HoldForPreview);
+        return Dispatch(args, () => Run(AppContext.BaseDirectory, holdFailureConsole: true));
     }
 
     /// <summary>
-    /// <c>--splash</c> is the host preview of the disk prompt. It does not start LaunchApply.
     /// <c>--bus-types</c> writes bus types for LaunchApply before it chooses a disk.
     /// <c>--install-boot</c> owns shutdown/probe/armed/boot-bind before target discovery.
     /// </summary>
-    internal static int Dispatch(string[] args, Func<int> runApply, Action showSplash)
+    internal static int Dispatch(string[] args, Func<int> runApply)
     {
         // winpeshl cannot pass arguments. LaunchApply calls these modes itself before it formats.
         if (args.Length >= 3 && string.Equals(args[0], "--install-boot", StringComparison.Ordinal))
@@ -57,12 +53,6 @@ internal static class WinPeApplyHost
             (bool complete, List<(int Disk, string Bus)> rows) = DiskBusList.Query();
             File.WriteAllText(args[1], DiskBusList.Render(rows), Encoding.ASCII);
             return complete ? 0 : 1;
-        }
-
-        if (args.Length == 1 && string.Equals(args[0], "--splash", StringComparison.Ordinal))
-        {
-            showSplash();
-            return 0;
         }
 
         return runApply();
@@ -153,14 +143,7 @@ internal static class WinPeApplyHost
         {
             if (KillForEscape(ApplyBootSplash.EscapeRequested, File.Exists(formatFlag)))
             {
-                try
-                {
-                    apply.Kill(entireProcessTree: true);
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-                {
-                }
-
+                WinPeProcessRunner.TryKillTree(apply);
                 apply.WaitForExit();
                 code = 1;
                 return;

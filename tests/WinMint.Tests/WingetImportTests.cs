@@ -5,12 +5,12 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class WingetImportTests
+public sealed class WingetImportTests
 {
     [Fact]
     public void Plan_arm64_winget_emits_import_job_and_json_not_per_id_jobs()
     {
-        Profile profile = LabProfile(winget: ["Anysphere.Cursor", "jqlang.jq"]);
+        Profile profile = LabProfile(winget: ["Anysphere.Cursor", "Microsoft.VisualStudioCode"]);
         Result<BuildArtifacts, Failure> result = BuildPlan.Plan(
             profile,
             new RunOptions { ImageArchitecture = "arm64" });
@@ -25,14 +25,14 @@ public class WingetImportTests
     [Fact]
     public void Plan_non_arm64_emits_individual_winget_jobs()
     {
-        Profile profile = LabProfile(winget: ["jqlang.jq"]);
+        Profile profile = LabProfile(winget: ["Microsoft.VisualStudioCode"]);
         Result<BuildArtifacts, Failure> result = BuildPlan.Plan(
             profile,
-            new RunOptions { ImageArchitecture = "amd64" });
+            new RunOptions { ImageArchitecture = "amd64", PackageCatalog = TestCatalogs.WithAmd64() });
 
         Assert.True(result.IsOk, result.IsOk ? null : result.Error.Code);
         Assert.Null(result.Value.WingetImportJson);
-        Assert.Contains(result.Value.Jobs.Jobs, j => j is { Kind: ProvisionJobKind.Winget, PackageId: "jqlang.jq" });
+        Assert.Contains(result.Value.Jobs.Jobs, j => j is { Kind: ProvisionJobKind.Winget, PackageId: "Microsoft.VisualStudioCode" });
         Assert.DoesNotContain(result.Value.Jobs.Jobs, j => j.Kind == ProvisionJobKind.WingetImport);
     }
 
@@ -98,7 +98,7 @@ public class WingetImportTests
 
         Result<BuildArtifacts, Failure> amd64 = BuildPlan.Plan(
             profile,
-            new RunOptions { ImageArchitecture = "amd64" });
+            new RunOptions { ImageArchitecture = "amd64", PackageCatalog = TestCatalogs.WithAmd64() });
         Result<BuildArtifacts, Failure> arm64 = BuildPlan.Plan(
             profile,
             new RunOptions { ImageArchitecture = "arm64", PackageAuditStrict = true });

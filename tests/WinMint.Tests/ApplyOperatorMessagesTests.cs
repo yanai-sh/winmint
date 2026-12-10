@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ApplyOperatorMessagesTests
+public sealed class ApplyOperatorMessagesTests
 {
     [Fact]
     public void FormatFailed_includes_opcode_work_stage_log()

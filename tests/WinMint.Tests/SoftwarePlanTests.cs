@@ -4,7 +4,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>#147 — SoftwarePlan owns package plan + HostReview package facts (not a pass-through).</summary>
-public class SoftwarePlanTests
+public sealed class SoftwarePlanTests
 {
     [Fact]
     public void TryPlan_returns_review_package_facts_host_review_projects()
@@ -12,7 +12,7 @@ public class SoftwarePlanTests
         Profile profile = Lab() with
         {
             WingetPackages = ["Anysphere.Cursor"],
-            ScoopPackages = ["curl"],
+            ScoopPackages = ["neovim"],
             WslDistros = ["FedoraLinux"],
         };
 
@@ -26,7 +26,7 @@ public class SoftwarePlanTests
         PackagePlanSlice slice = planned.Value;
         Assert.Contains("Anysphere.Cursor", slice.EffectiveWinget);
         Assert.Contains(ProductPosture.GitWingetId, slice.EffectiveWinget);
-        Assert.Contains("curl", slice.EffectiveScoop);
+        Assert.Contains("neovim", slice.EffectiveScoop);
         Assert.Contains("FedoraLinux-44", slice.EffectiveWsl);
         Assert.True(slice.PackageWireHonest);
         Assert.Contains(

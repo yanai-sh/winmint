@@ -4,7 +4,7 @@ using WinMint.WinPeApply;
 
 namespace WinMint.Tests;
 
-public class DiskBusListTests
+public sealed class DiskBusListTests
 {
     [Fact]
     public void Name_maps_the_buses_the_installer_skips()

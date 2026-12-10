@@ -7,7 +7,7 @@ using DmaSettleTarget = WinMint.Contracts.DmaSettleTarget;
 
 namespace WinMint.Tests;
 
-public class UnlockTimeoutTests
+public sealed class UnlockTimeoutTests
 {
     private const string ExplorerShell = "explorer.exe";
 

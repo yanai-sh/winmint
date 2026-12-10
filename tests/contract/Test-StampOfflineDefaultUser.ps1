@@ -4,10 +4,16 @@ $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $kernel = Get-Content -LiteralPath (Join-Path $repo 'servicing\Stamp-OfflineDefaultUser.ps1') -Raw
+$policiesKernel = Get-Content -LiteralPath (Join-Path $repo 'servicing\Stamp-OfflinePolicies.ps1') -Raw
+$offlineReg = Get-Content -LiteralPath (Join-Path $repo 'servicing\OfflineRegistry.ps1') -Raw
 if ($kernel -notmatch 'NTUSER\.DAT') { throw 'Stamp-OfflineDefaultUser must load Users\Default\NTUSER.DAT' }
 if ($kernel -notmatch 'ConvertFrom-Json') { throw 'Stamp-OfflineDefaultUser must read default-user.json' }
 if ($kernel -notmatch 'finally') { throw 'Stamp-OfflineDefaultUser must unload the hive in finally' }
-if ($kernel -notmatch 'reg\.exe add') { throw 'Stamp-OfflineDefaultUser must fall back to reg.exe on denied .NET writes' }
+if ($kernel -notmatch 'OfflineRegistry\.ps1') { throw 'Stamp-OfflineDefaultUser must dot-source OfflineRegistry.ps1' }
+if ($policiesKernel -notmatch 'OfflineRegistry\.ps1') { throw 'Stamp-OfflinePolicies must dot-source OfflineRegistry.ps1' }
+if ($offlineReg -notmatch 'reg\.exe add') { throw 'OfflineRegistry must fall back to reg.exe on denied .NET writes' }
+if ($offlineReg -notmatch 'REG_EXPAND_SZ') { throw 'OfflineRegistry must support REG_EXPAND_SZ' }
+if ($offlineReg -notmatch 'DoNotExpandEnvironmentNames') { throw 'OfflineRegistry must read back strings with DoNotExpandEnvironmentNames' }
 if ($kernel -notmatch 'must not create Policies') { throw 'Stamp-OfflineDefaultUser must reject Policies rows' }
 if ($kernel -match 'Clear-WinMintOfflineOneDriveRun') { throw 'Stamp-OfflineDefaultUser must not clear OneDrive Run values' }
 

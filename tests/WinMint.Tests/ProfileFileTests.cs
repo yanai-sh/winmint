@@ -6,7 +6,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Host Profile loading seam — real temporary directories (issue 91).</summary>
-public class ProfileFileTests
+public sealed class ProfileFileTests
 {
     [Fact]
     public void TryLoad_inline_password_no_secondary_read()

@@ -4,7 +4,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class PlanStageSchemaTests
+public sealed class PlanStageSchemaTests
 {
     [Fact]
     public void Plan_dump_and_materialized_stages_have_distinct_schema_ids()

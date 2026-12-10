@@ -5,7 +5,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class SourceMediaProbeTests
+public sealed class SourceMediaProbeTests
 {
     private const string MultiEditionGolden = """
         Index : 1
@@ -164,30 +164,24 @@ public class SourceMediaProbeTests
     {
         string repo = TestRepo.Root;
         string script = Path.Combine(repo, "servicing", "Get-WimMetadata.ps1");
-        string tmp = Path.Combine(Path.GetTempPath(), "winmint-wiminfo-" + Guid.NewGuid().ToString("N") + ".txt");
+        using TempDir dir = new("winmint-wiminfo");
+        string tmp = dir.Combine("wiminfo.txt");
         File.WriteAllText(tmp, text, Encoding.UTF8);
-        try
+        ProcessStartInfo psi = new()
         {
-            ProcessStartInfo psi = new()
-            {
-                FileName = "pwsh",
-                ArgumentList = { "-NoProfile", "-File", script, "-ListFromTextPath", tmp },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = repo,
-            };
-            using Process p = Process.Start(psi) ?? throw new InvalidOperationException("pwsh failed to start");
-            string stdout = p.StandardOutput.ReadToEnd();
-            string stderr = p.StandardError.ReadToEnd();
-            Assert.True(p.WaitForExit(60_000), "ListFromText timed out");
-            return new ProcessResult(p.ExitCode, stdout, stderr);
-        }
-        finally
-        {
-            try { File.Delete(tmp); } catch { /* ponytail: temp cleanup */ }
-        }
+            FileName = "pwsh",
+            ArgumentList = { "-NoProfile", "-File", script, "-ListFromTextPath", tmp },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = repo,
+        };
+        using Process p = Process.Start(psi) ?? throw new InvalidOperationException("pwsh failed to start");
+        string stdout = p.StandardOutput.ReadToEnd();
+        string stderr = p.StandardError.ReadToEnd();
+        Assert.True(p.WaitForExit(60_000), "ListFromText timed out");
+        return new ProcessResult(p.ExitCode, stdout, stderr);
     }
 
     private sealed record ProcessResult(int ExitCode, string Stdout, string Stderr);

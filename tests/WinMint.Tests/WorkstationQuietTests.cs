@@ -6,7 +6,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class WorkstationQuietTests
+public sealed class WorkstationQuietTests
 {
     [Fact]
     public void Plan_always_emits_workstation_quiet_job()

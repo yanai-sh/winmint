@@ -3,7 +3,7 @@ using WinMint.Provisioning;
 
 namespace WinMint.Tests;
 
-public class WorkstationQuietLayoutTests
+public sealed class WorkstationQuietLayoutTests
 {
     [Fact]
     public void Quiet_table_includes_v1_taskbar_and_search_dwords()
@@ -27,7 +27,7 @@ public class WorkstationQuietLayoutTests
     public void Quiet_source_defers_taskbar_chrome_to_shell_chrome()
     {
         string quiet = File.ReadAllText(
-            Path.Combine(TestRepo.Root, "src", "WinMint.Provisioning", "Win32WorkstationQuiet.cs"));
+            Path.Combine(TestRepo.Root, "src", "WinMint.Provisioning", "Win32", "Win32WorkstationQuiet.cs"));
         Assert.Contains("ApplyTaskbarChrome", quiet, StringComparison.Ordinal);
         Assert.Contains("DisableDesktopSpotlight", quiet, StringComparison.Ordinal);
         Assert.Contains("LiveOnlyTaskbarExplorerAdvanced", quiet, StringComparison.Ordinal);

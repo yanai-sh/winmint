@@ -132,7 +132,7 @@
                  Text="{Binding Advanced.Winget}" />
         <TextBlock Classes="panel-label" Text="Scoop IDs" />
         <TextBox AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48"
-                 PlaceholderText="curl&#x0A;neovim"
+                 PlaceholderText="neovim"
                  Text="{Binding Advanced.Scoop}" />
         <TextBlock Classes="panel-label" Text="WSL tokens" />
         <TextBox AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48"

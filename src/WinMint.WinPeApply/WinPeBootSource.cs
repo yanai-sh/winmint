@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 using Microsoft.Win32;
@@ -23,20 +22,17 @@ internal static class WinPeBootSource
 
     internal static string? ReadBootLetter()
     {
-        using Process? update = Process.Start(new ProcessStartInfo(
-            Path.Combine(Environment.SystemDirectory, "wpeutil.exe"), "UpdateBootInfo")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        });
-        if (update is null)
+        WinPeProcessResult update = WinPeProcessRunner.Run(
+            Path.Combine(Environment.SystemDirectory, "wpeutil.exe"),
+            "UpdateBootInfo",
+            15_000);
+        if (!update.Started)
         {
             throw new IOException("Could not start wpeutil UpdateBootInfo.");
         }
 
-        if (!update.WaitForExit(15_000))
+        if (update.TimedOut)
         {
-            update.Kill();
             throw new IOException("WinPE boot information refresh timed out.");
         }
 

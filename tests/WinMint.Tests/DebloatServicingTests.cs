@@ -8,58 +8,51 @@ using static WinMint.Tests.ImageServicingTestFakes;
 namespace WinMint.Tests;
 
 /// <summary>Ticket 12 — RemoveProvisionedAppx at S2 (ImageServicing Materialize / Apply).</summary>
-public class DebloatServicingTests
+public sealed class DebloatServicingTests
 {
     [Fact]
     public async Task Apply_injects_mountDir_for_RemoveProvisionedAppx_and_keeps_packageFamilyNames()
     {
         BuildArtifacts plan = PlanWithRemove(["Microsoft.BingNews", "Microsoft.GamingApp"]);
-        string work = NewTempDir();
-        try
-        {
-            RecordingElevatedPlanRunner runner = new();
-            ServicingRun run = new(
-                SourceIsoPath: Path.Combine(work, "source.iso"),
-                WorkDirectory: work,
-                OutputIsoPath: Path.Combine(work, "out.iso"));
-            File.WriteAllText(run.SourceIsoPath, "iso-stub");
+        using TempDir work = new("winmint-s2-kf");
+        RecordingElevatedPlanRunner runner = new();
+        ServicingRun run = new(
+            SourceIsoPath: work.Combine("source.iso"),
+            WorkDirectory: work.FullPath,
+            OutputIsoPath: work.Combine("out.iso"));
+        File.WriteAllText(run.SourceIsoPath, "iso-stub");
 
-            Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
-                plan,
-                run,
-                runner,
-                TestContext.Current.CancellationToken);
+        Result<ImageEvidence, Failure> result = await ImageServicing.ApplyAsync(
+            plan,
+            run,
+            runner,
+            TestContext.Current.CancellationToken);
 
-            Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
-            ServicingStage remove = Assert.Single(
-                runner.Stages,
-                s => s.Opcode == ServicingOpcode.RemoveProvisionedAppx);
-            Assert.Equal(
-                ProductPosture.UnionAppx(["Microsoft.BingNews", "Microsoft.GamingApp"]),
-                JsonSerializer.Deserialize<string[]>(
-                    File.ReadAllBytes(remove.Parameters[StageParams.PackageFamilyNamesPath]))!);
-            Assert.Equal(
-                Path.Combine(work, ServicingWorkspace.PayloadDirectoryName, ServicingWorkspace.PackageFamilyNamesFileName),
-                remove.Parameters[StageParams.PackageFamilyNamesPath]);
-            Assert.Equal(
-                ImageServicing.HostMountDir,
-                remove.Parameters[StageParams.MountDir]);
-            Assert.Equal(work, remove.Parameters[StageParams.WorkDirectory]);
-            Assert.DoesNotContain(
-                ".ps1",
-                string.Join('\0', remove.Parameters.Values),
-                StringComparison.OrdinalIgnoreCase);
+        Assert.True(result.IsOk, result.IsOk ? null : $"{result.Error.Code}: {result.Error.Message}");
+        ServicingStage remove = Assert.Single(
+            runner.Stages,
+            s => s.Opcode == ServicingOpcode.RemoveProvisionedAppx);
+        Assert.Equal(
+            ProductPosture.UnionAppx(["Microsoft.BingNews", "Microsoft.GamingApp"]),
+            JsonSerializer.Deserialize<string[]>(
+                File.ReadAllBytes(remove.Parameters[StageParams.PackageFamilyNamesPath]))!);
+        Assert.Equal(
+            work.Combine(ServicingWorkspace.PayloadDirectoryName, ServicingWorkspace.PackageFamilyNamesFileName),
+            remove.Parameters[StageParams.PackageFamilyNamesPath]);
+        Assert.Equal(
+            ImageServicing.HostMountDir,
+            remove.Parameters[StageParams.MountDir]);
+        Assert.Equal(work.FullPath, remove.Parameters[StageParams.WorkDirectory]);
+        Assert.DoesNotContain(
+            ".ps1",
+            string.Join('\0', remove.Parameters.Values),
+            StringComparison.OrdinalIgnoreCase);
 
-            IReadOnlyList<ServicingOpcode> opcodes = [.. runner.Opcodes];
-            int mountAt = opcodes.ToList().IndexOf(ServicingOpcode.MountInstallWim);
-            int removeAt = opcodes.ToList().IndexOf(ServicingOpcode.RemoveProvisionedAppx);
-            int payloadAt = opcodes.ToList().IndexOf(ServicingOpcode.StagePayload);
-            Assert.True(mountAt >= 0 && removeAt > mountAt && removeAt < payloadAt);
-        }
-        finally
-        {
-            TryDelete(work);
-        }
+        IReadOnlyList<ServicingOpcode> opcodes = [.. runner.Opcodes];
+        int mountAt = opcodes.ToList().IndexOf(ServicingOpcode.MountInstallWim);
+        int removeAt = opcodes.ToList().IndexOf(ServicingOpcode.RemoveProvisionedAppx);
+        int payloadAt = opcodes.ToList().IndexOf(ServicingOpcode.StagePayload);
+        Assert.True(mountAt >= 0 && removeAt > mountAt && removeAt < payloadAt);
     }
 
     private static BuildArtifacts PlanWithRemove(IReadOnlyList<string> ids)
@@ -92,27 +85,5 @@ public class DebloatServicingTests
         Result<HostPlan, HostComposeError> host = HostCompile.PlanDocument(parsed.Value);
         Assert.True(host.IsOk, host.IsOk ? null : $"{host.Error.Code}: {host.Error.Message}");
         return host.Value.Artifacts;
-    }
-
-    private static string NewTempDir()
-    {
-        string path = Path.Combine(Path.GetTempPath(), "winmint-s2-kf-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(path);
-        return path;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch
-        {
-            // ponytail: best-effort temp cleanup
-        }
     }
 }

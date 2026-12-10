@@ -5,7 +5,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class CheckpointRebootTests
+public sealed class CheckpointRebootTests
 {
     [Fact]
     public async Task Shell_needsReboot_writes_checkpoint_and_keeps_Shell()

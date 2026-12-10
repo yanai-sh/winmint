@@ -4,7 +4,7 @@ using WinMint.Wizard;
 
 namespace WinMint.Tests;
 
-public class WizardBuildTests
+public sealed class WizardBuildTests
 {
     [Theory]
     [InlineData(ImageQualityLane.Test, "Output ISO is unstable. Do not install from it.")]

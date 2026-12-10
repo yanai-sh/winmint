@@ -4,7 +4,7 @@ using static WinMint.Tests.ProvisioningSessionTestFakes;
 
 namespace WinMint.Tests;
 
-public class OobeOverlayDismissTests
+public sealed class OobeOverlayDismissTests
 {
     [Fact]
     public async Task Shell_Complete_invokes_dismiss_and_records_phase()

@@ -4,7 +4,7 @@ using WinMint.Orchestrator;
 namespace WinMint.Tests;
 
 /// <summary>Issue #151 — shared Profile assembly from outcome seed + account + DMA + packages.</summary>
-public class ProfileDraftTests
+public sealed class ProfileDraftTests
 {
     [Fact]
     public void TryBuild_Comfort_seed_packages_match_curated_software_slice()

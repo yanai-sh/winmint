@@ -18,15 +18,14 @@ public sealed partial class WizardViewModel :
     private const int SourceIndex = 0, AccountIndex = 1, SoftwareIndex = 2, ReviewIndex = 3;
     private static readonly string[] StageNames = ["Source", "Account", "Software", "Review"];
 
-    private readonly IStorageProvider? _storage;
     private readonly Action? _close;
     private readonly WizardSession _session;
     private readonly SourceStageViewModel _source;
     private readonly AccountStageViewModel _account;
     private readonly SoftwareStageViewModel _software;
-    private readonly Func<HostComposition, CancellationToken, Task<WizardBuildResult>> _apply;
+    private readonly ApplyExecutionController _applyController;
+    private readonly ProfileExportActions _exportActions;
     private ReviewStageViewModel? _reviewStage;
-    private CancellationTokenSource? _buildCts;
     private readonly bool _ready;
 
     public WizardViewModel(Window window)
@@ -40,14 +39,16 @@ public sealed partial class WizardViewModel :
         ISourceMediaProbe? sourceMedia,
         Func<HostComposition, CancellationToken, Task<WizardBuildResult>>? apply = null)
     {
-        _storage = storage;
         _close = close;
         _session = new WizardSession(sourceMedia);
-        _apply = apply ?? ((composition, cancellationToken) =>
-            WizardBuild.TryApplyAsync(composition, cancellationToken: cancellationToken));
+        Func<HostComposition, CancellationToken, Task<WizardBuildResult>> applyFn =
+            apply ?? ((composition, cancellationToken) =>
+                WizardBuild.TryApplyAsync(composition, cancellationToken: cancellationToken));
+        _applyController = new ApplyExecutionController(_session, applyFn);
+        _exportActions = new ProfileExportActions(storage, _session);
         _source = new SourceStageViewModel(storage, this);
         _account = new AccountStageViewModel(DraftChanged);
-        _software = new SoftwareStageViewModel(DraftChanged, UseDefaultsAsync);
+        _software = new SoftwareStageViewModel(DraftChanged, () => UseDefaultsAsync());
         _ready = true;
         SyncDraft();
         RefreshNavigation();
@@ -101,7 +102,7 @@ public sealed partial class WizardViewModel :
     }
 
     [RelayCommand]
-    private async Task Next()
+    private async Task Next(CancellationToken cancellationToken)
     {
         if (!CanAdvance(StepIndex))
         {
@@ -110,7 +111,7 @@ public sealed partial class WizardViewModel :
         }
         if (StepIndex == SoftwareIndex)
         {
-            await TryEnterReviewAsync().ConfigureAwait(true);
+            await TryEnterReviewAsync(cancellationToken).ConfigureAwait(true);
         }
         else
         {
@@ -118,12 +119,12 @@ public sealed partial class WizardViewModel :
         }
     }
 
-    [RelayCommand] private Task GoToSource() => GoToStageAsync(SourceIndex);
-    [RelayCommand] private Task GoToAccount() => GoToStageAsync(AccountIndex);
-    [RelayCommand] private Task GoToSoftware() => GoToStageAsync(SoftwareIndex);
-    [RelayCommand] private Task GoToReview() => GoToStageAsync(ReviewIndex);
+    [RelayCommand] private Task GoToSource(CancellationToken cancellationToken) => GoToStageAsync(SourceIndex, cancellationToken);
+    [RelayCommand] private Task GoToAccount(CancellationToken cancellationToken) => GoToStageAsync(AccountIndex, cancellationToken);
+    [RelayCommand] private Task GoToSoftware(CancellationToken cancellationToken) => GoToStageAsync(SoftwareIndex, cancellationToken);
+    [RelayCommand] private Task GoToReview(CancellationToken cancellationToken) => GoToStageAsync(ReviewIndex, cancellationToken);
 
-    private async Task GoToStageAsync(int targetIndex)
+    private async Task GoToStageAsync(int targetIndex, CancellationToken cancellationToken = default)
     {
         if (targetIndex == StepIndex)
         {
@@ -136,7 +137,7 @@ public sealed partial class WizardViewModel :
         }
         if (targetIndex == ReviewIndex)
         {
-            await TryEnterReviewAsync().ConfigureAwait(true);
+            await TryEnterReviewAsync(cancellationToken).ConfigureAwait(true);
         }
         else
         {
@@ -147,9 +148,9 @@ public sealed partial class WizardViewModel :
     private bool CanExecuteUseWinMintDefaults() => !IsBusy && _source.IsReady;
 
     [RelayCommand(CanExecute = nameof(CanExecuteUseWinMintDefaults))]
-    private Task UseWinMintDefaults() => UseDefaultsAsync();
+    private Task UseWinMintDefaults(CancellationToken cancellationToken) => UseDefaultsAsync(cancellationToken);
 
-    private async Task UseDefaultsAsync()
+    private async Task UseDefaultsAsync(CancellationToken cancellationToken = default)
     {
         if (!_source.IsReady)
         {
@@ -158,7 +159,7 @@ public sealed partial class WizardViewModel :
         }
 
         ApplyCuratedBootstrap();
-        await TryEnterReviewAsync().ConfigureAwait(true);
+        await TryEnterReviewAsync(cancellationToken).ConfigureAwait(true);
     }
 
     private void ApplyCuratedBootstrap()
@@ -168,9 +169,9 @@ public sealed partial class WizardViewModel :
         _account.Password = CuratedDefaults.NewBootstrapPassword();
     }
 
-    private async Task<bool> TryEnterReviewAsync()
+    private async Task<bool> TryEnterReviewAsync(CancellationToken cancellationToken = default)
     {
-        if (!await RunPlanAsync().ConfigureAwait(true))
+        if (!await RunPlanAsync(cancellationToken).ConfigureAwait(true))
         {
             return false;
         }
@@ -178,15 +179,15 @@ public sealed partial class WizardViewModel :
         return true;
     }
 
-    public async Task ReplanAsync()
+    public async Task ReplanAsync(CancellationToken cancellationToken = default)
     {
         if (!IsBusy)
         {
-            await RunPlanAsync().ConfigureAwait(true);
+            await RunPlanAsync(cancellationToken).ConfigureAwait(true);
         }
     }
 
-    private async Task<bool> RunPlanAsync()
+    private async Task<bool> RunPlanAsync(CancellationToken cancellationToken = default)
     {
         if (IsBusy)
         {
@@ -202,7 +203,7 @@ public sealed partial class WizardViewModel :
 
         _session.UpdateDraft(draft.Value.Profile, draft.Value.Options);
         Result<HostReview, Failure> planned =
-            await _session.PlanAsync().ConfigureAwait(true);
+            await _session.PlanAsync(cancellationToken).ConfigureAwait(true);
         if (!planned.IsOk)
         {
             ReportCurrentError(planned.Error.Code, planned.Error.Message);
@@ -218,104 +219,34 @@ public sealed partial class WizardViewModel :
         return true;
     }
 
-    public async Task SaveProfileAsync(CancellationToken cancellationToken)
+    public Task SaveProfileAsync(CancellationToken cancellationToken)
     {
         if (IsBusy)
         {
-            return;
-        }
-        if (!await RunPlanAsync().ConfigureAwait(true))
-        {
-            return;
-        }
-        if (_storage is null)
-        {
-            ReportCurrentError("wizard.save.storage", "Save failed: no storage provider.");
-            return;
+            return Task.CompletedTask;
         }
 
-        IStorageFile? file = await _storage.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            Title = "Save WinMint Profile",
-            SuggestedFileName = "winmint.profile.json",
-            FileTypeChoices = [new FilePickerFileType("Profile JSON") { Patterns = ["*.json"] }],
-        }).ConfigureAwait(true);
-        cancellationToken.ThrowIfCancellationRequested();
-        string? path = file?.TryGetLocalPath();
-        if (file is null)
-        {
-            return;
-        }
-        if (string.IsNullOrEmpty(path))
-        {
-            ReportCurrentError("wizard.save.path", "Save failed: could not resolve local path.");
-            return;
-        }
-
-        Result<Unit, Failure> saved = _session.Save(path);
-        if (!saved.IsOk)
-        {
-            ReportCurrentError(saved.Error.Code, saved.Error.Message);
-            return;
-        }
-        _reviewStage!.Build.SaveStatus = $"Saved → {path}";
-        _reviewStage.Status.Set(_reviewStage.Build.SaveStatus, false);
-        RefreshCanBuild();
+        return _exportActions.SaveProfileAsync(
+            RunPlanAsync,
+            () => _reviewStage,
+            ReportCurrentError,
+            RefreshCanBuild,
+            cancellationToken);
     }
 
-    public async Task ExportStationPackAsync(CancellationToken cancellationToken)
+    public Task ExportStationPackAsync(CancellationToken cancellationToken)
     {
         if (IsBusy)
         {
-            return;
-        }
-        if (!await RunPlanAsync().ConfigureAwait(true))
-        {
-            return;
-        }
-        if (_storage is null)
-        {
-            ReportCurrentError("wizard.pack.storage", "Export failed: no storage provider.");
-            return;
+            return Task.CompletedTask;
         }
 
-        Result<HostComposition, Failure> approved = _session.TryGetApplyComposition();
-        if (!approved.IsOk)
-        {
-            ReportCurrentError(approved.Error.Code, approved.Error.Message);
-            return;
-        }
-
-        IReadOnlyList<IStorageFolder> folders = await _storage.OpenFolderPickerAsync(
-            new FolderPickerOpenOptions
-            {
-                Title = "Export Station pack",
-                AllowMultiple = false,
-            }).ConfigureAwait(true);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (folders.Count == 0)
-        {
-            return;
-        }
-
-        string? path = folders[0].TryGetLocalPath();
-        if (string.IsNullOrEmpty(path))
-        {
-            ReportCurrentError("wizard.pack.path", "Export failed: could not resolve local folder path.");
-            return;
-        }
-
-        Result<StationPackResult, Failure> packed =
-            HostCompile.ExportStationPack(approved.Value, path);
-        if (!packed.IsOk)
-        {
-            ReportCurrentError(packed.Error.Code, packed.Error.Message);
-            return;
-        }
-
-        _reviewStage!.Build.SaveStatus = $"Station pack → {packed.Value.Directory}";
-        _reviewStage.Status.Set(_reviewStage.Build.SaveStatus, false);
-        RefreshCanBuild();
+        return _exportActions.ExportStationPackAsync(
+            RunPlanAsync,
+            () => _reviewStage,
+            ReportCurrentError,
+            RefreshCanBuild,
+            cancellationToken);
     }
 
     [RelayCommand]
@@ -334,167 +265,21 @@ public sealed partial class WizardViewModel :
             return;
         }
 
-        HostComposition composition = approved.Value;
-        ReviewStageViewModel buildStage = _reviewStage;
-        Directory.CreateDirectory(composition.WorkDirectory);
-        _buildCts?.Cancel();
-        _buildCts?.Dispose();
-        _buildCts = new CancellationTokenSource();
-        CancellationToken cancellationToken = _buildCts.Token;
-
-        IsBusy = true;
-        buildStage.Build.FlashGuidanceText = "";
-        buildStage.Build.StatusTail = "";
-        buildStage.Build.AliveLine = "";
-        buildStage.Build.FailureDetail = "";
-        buildStage.Build.TranscriptHint = "";
-        buildStage.Build.StepCue = "";
-        buildStage.Build.ProgressValue = 0;
-        buildStage.Build.IsProgressIndeterminate = true;
-        buildStage.Build.BuildStatus = "Building…";
-        buildStage.Status.Set(buildStage.Build.BuildStatus, false);
-
-        using CancellationTokenSource pollCts =
-            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task pollTask = PollApplyStatusAsync(
-            composition.WorkDirectory,
-            buildStage,
-            pollCts.Token);
-        WizardBuildResult result;
-        try
-        {
-            result = await _apply(composition, cancellationToken)
-                .ConfigureAwait(true);
-        }
-        finally
-        {
-            await pollCts.CancelAsync().ConfigureAwait(true);
-            try
-            {
-                await pollTask.ConfigureAwait(true);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }
-
-        IsBusy = false;
-        buildStage.Build.IsBusy = false;
-        if (cancellationToken.IsCancellationRequested && !result.Succeeded)
-        {
-            buildStage.Build.BuildStatus = "Build cancelled.";
-            buildStage.Status.Set(buildStage.Build.BuildStatus, true);
-            return;
-        }
-
-        buildStage.Build.BuildStatus = result.Message;
-        buildStage.Status.Set(result.Message, !result.Succeeded);
-        if (result.Succeeded)
-        {
-            Result<Unit, Failure> acknowledged = _session.AcknowledgeApplySuccess(composition);
-            if (!acknowledged.IsOk)
-            {
-                buildStage.Build.BuildStatus =
-                    $"{acknowledged.Error.Code}: {acknowledged.Error.Message}";
-                buildStage.Build.FlashGuidanceText = "";
-                buildStage.Status.Set(buildStage.Build.BuildStatus, true);
-                _reviewStage = buildStage;
-                Review = buildStage;
-                RefreshCanBuild();
-                return;
-            }
-            buildStage.Build.SaveStatus = _session.View.SavedPath is { } savedPath
-                ? $"Saved → {savedPath}\n{result.Message}"
-                : result.Message;
-            string? sha = result.Digests is not null
-                && result.Digests.TryGetValue("outputIso.sha256", out string? digest)
-                    ? digest
-                    : null;
-            buildStage.Build.FlashGuidanceText = FlashGuidance.Format(
-                result.OutputIsoPath!,
-                composition.Review,
-                sha);
-        }
-        else
-        {
-            buildStage.Build.FlashGuidanceText = "";
-        }
-        RefreshCanBuild();
-    }
-
-    private static async Task PollApplyStatusAsync(
-        string workDirectory,
-        ReviewStageViewModel buildStage,
-        CancellationToken cancellationToken)
-    {
-        ServicingWorkspace workspace = new(workDirectory);
-        string? last = null;
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                ApplyBuildPresentation? presentation =
-                    ApplyBuildPresentationFormat.FromApplyProgress(
-                        workspace.TryReadProgress(cancellationToken),
-                        workDirectory: workDirectory);
-                if (presentation is not null)
+        await _applyController.ExecuteAsync(
+                approved.Value,
+                _reviewStage,
+                busy => IsBusy = busy,
+                stage =>
                 {
-                    ApplyBuildPresentation p = presentation.Value;
-                    string key = p.ToString();
-                    if (!string.Equals(key, last, StringComparison.Ordinal))
-                    {
-                        last = key;
-                        buildStage.Build.BuildStatus = p.StageLine;
-                        buildStage.Build.StatusTail = p.StatusTail;
-                        buildStage.Status.Set(
-                            p.StageLine,
-                            p.StageLine.StartsWith("Failed:", StringComparison.Ordinal));
-                    }
-
-                    // Alive / progress / step advance every tick (heartbeat not in StatusTail key).
-                    buildStage.Build.AliveLine = p.AliveLine;
-                    buildStage.Build.IsProgressIndeterminate = p.IsProgressIndeterminate;
-                    buildStage.Build.ProgressValue = p.ProgressPercent ?? 0;
-                    buildStage.Build.StepCue = p.StepCue ?? "";
-                    buildStage.Build.FailureDetail = p.FailureDetail ?? "";
-                    buildStage.Build.TranscriptHint = p.TranscriptHint ?? "";
-                }
-                await Task.Delay(500, cancellationToken).ConfigureAwait(true);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-        }
-    }
-
-    internal static string? FormatBusyLabel(ApplyProgress? snapshot)
-    {
-        ApplyBuildPresentation? presentation =
-            ApplyBuildPresentationFormat.FromApplyProgress(snapshot, readEventsTail: (_, _) => []);
-        if (presentation is null)
-        {
-            return null;
-        }
-
-        // Thin wrapper for callers/tests that want stage + log path, not the live tail.
-        return string.IsNullOrWhiteSpace(snapshot!.Value.LogPath)
-            ? presentation.Value.StageLine
-            : $"{presentation.Value.StageLine} — {snapshot.Value.LogPath}";
-    }
-
-    internal static string? FormatApplyPresentation(
-        ApplyProgress? snapshot,
-        Func<string, int, IReadOnlyList<ApplyEvent>>? readEventsTail = null,
-        int maxEvents = 40)
-    {
-        ApplyBuildPresentation? presentation =
-            ApplyBuildPresentationFormat.FromApplyProgress(snapshot, readEventsTail, maxEvents);
-        return presentation?.ToString();
+                    _reviewStage = stage;
+                    Review = stage;
+                },
+                RefreshCanBuild)
+            .ConfigureAwait(true);
     }
 
     [RelayCommand]
-    public void CancelBuild() => _buildCts?.Cancel();
+    public void CancelBuild() => _applyController.Cancel();
 
     [RelayCommand]
     private void Close() => _close?.Invoke();
@@ -548,37 +333,8 @@ public sealed partial class WizardViewModel :
     }
 
     // ponytail: thin adapter over WizardDraftCompile for InternalsVisibleTo smoke
-    internal Result<WizardDraft, Failure> BuildDraft()
-    {
-        Result<ChipAxisResolution, Failure> axis = ChipAxisResolve.TryResolve(
-            _software.SelectedToolChipKeys(),
-            _software.SelectedWslTokens(),
-            _software.TaskbarSurfaceForCompile,
-            _software.Desktop.Komorebi);
-        if (!axis.IsOk)
-        {
-            return Result.Fail<WizardDraft, Failure>(axis.Error);
-        }
-
-        return WizardDraftCompile.TryCompile(
-            new WizardDraftRequest(
-                Username: _account.Username,
-                Password: _account.Password,
-                RequireWifi: _account.RequireWifi,
-                DmaEnabled: _account.DmaEnabled,
-                Locale: _account.Locale,
-                GeoId: _account.GeoId,
-                TimeZoneId: _account.TimeZone,
-                LocationServices: _account.LocationServices,
-                StationOutcome: _software.Outcomes.Value,
-                Packages: axis.Value.Packages,
-                AdvancedWinget: _software.Advanced.Winget,
-                AdvancedScoop: _software.Advanced.Scoop,
-                AdvancedWsl: _software.Advanced.Wsl,
-                SourceIsoPath: _source.SourceIsoPath,
-                WimIndex: _source.WimIndex,
-                SelectionLabels: [.. axis.Value.SelectionLabels]));
-    }
+    internal Result<WizardDraft, Failure> BuildDraft() =>
+        WizardDraftBuilder.TryBuild(_source, _account, _software);
 
     private void InvalidatePresentation()
     {
@@ -625,34 +381,7 @@ public sealed partial class WizardViewModel :
 
     private void RefreshFooter()
     {
-        if (IsBusy)
-        {
-            FooterStatus = "Building image…";
-            FooterWarn = false;
-            FooterReady = true;
-            return;
-        }
-
-        if (!_source.IsReady)
-        {
-            FooterStatus = "Select a Windows ISO to begin.";
-            FooterWarn = false;
-            FooterReady = false;
-            return;
-        }
-
-        if (!_account.IdentityReady)
-        {
-            FooterStatus = "Source ready · Set Account username and password";
-            FooterWarn = true;
-            FooterReady = false;
-            return;
-        }
-
-        string edition = _source.SelectedWimIndex?.Name ?? "ISO";
-        FooterStatus = $"Ready · {edition} · {_account.Username}";
-        FooterWarn = false;
-        FooterReady = true;
+        (FooterStatus, FooterWarn, FooterReady) = WizardDraftBuilder.ComputeFooter(IsBusy, _source, _account);
     }
 
     private void RefreshCanBuild()
@@ -685,8 +414,7 @@ public sealed partial class WizardViewModel :
 
     public void Dispose()
     {
-        _buildCts?.Cancel();
-        _buildCts?.Dispose();
+        _applyController.Dispose();
         _source.Dispose();
         _session.Dispose();
     }

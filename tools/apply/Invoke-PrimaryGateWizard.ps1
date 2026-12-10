@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   Walks the maintainer through Gate B compilation and host assertions.
@@ -16,6 +16,9 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $repoRoot
+
+. (Join-Path $PSScriptRoot '..\Resolve-OutputIso.ps1')
+. (Join-Path $PSScriptRoot '..\host\WinMintPaths.ps1')
 
 if (-not $EnvFile) { $EnvFile = Join-Path $repoRoot '.scratch\primary-gate.env' }
 
@@ -88,14 +91,6 @@ function Read-Answer {
     $answer = Read-Host
     if (-not $answer -and $current) { $answer = $current }
     return $answer
-}
-
-function Get-JsonValue {
-    param($Object, [Parameter(Mandatory)][string] $Name)
-    if ($null -eq $Object) { return $null }
-    $property = $Object.PSObject.Properties[$Name]
-    if ($property) { return $property.Value }
-    return $null
 }
 
 # Invoke-Gate — run a just recipe when elevated (exit code is the verdict), or
@@ -185,7 +180,7 @@ else {
 Show-Stage 'Gate B build'
 Write-Say 'Build the Release image with strict package settings.'
 $gateWork = Read-Answer 'GATE_WORK' 'Gate B workdir (Enter for the default):'
-if (-not $gateWork) { $gateWork = Join-Path $env:LOCALAPPDATA 'WinMint\work\sl7-primary' }
+if (-not $gateWork) { $gateWork = Get-WinMintGateBWorkDirectory }
 Save-Answer 'GATE_WORK' $gateWork
 Write-Note "Arguments are positional - 'just primary-gate ISO=... WORK=...' passes the"
 Write-Note 'NAME= prefix through as part of the value and the run dies on a bad path.'
@@ -203,17 +198,7 @@ if (-not (Invoke-Gate -JustArgs @('primary-gate-assert', $gateWork) `
 }
 Write-Good 'Gate B assert passed'
 
-$outputIso = $null
-$evidencePath = Join-Path $gateWork 'evidence.json'
-if (Test-Path -LiteralPath $evidencePath -PathType Leaf) {
-    $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
-    $outputIso = Get-JsonValue $evidence 'outputIsoPath'
-}
-if (-not $outputIso -or -not (Test-Path -LiteralPath $outputIso -PathType Leaf)) {
-    $newest = Get-ChildItem -LiteralPath $gateWork -Filter 'winmint_*.iso' -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($newest) { $outputIso = $newest.FullName }
-}
+$outputIso = Resolve-WinMintOutputIso -WorkDirectory $gateWork
 if (-not $outputIso -or -not (Test-Path -LiteralPath $outputIso -PathType Leaf)) {
     Write-Warn "No Output ISO under $gateWork."
     exit 1
@@ -225,4 +210,4 @@ Show-Stage 'Output ISO'
 Write-Warn 'Use the Output ISO only for Hyper-V/DVD validation. Do not write it to USB or install from it.'
 Write-Say 'Live posture on this PC is post-install/Apply-LivePosture.ps1.'
 Write-Step $outputIso
-exit 1
+exit 0

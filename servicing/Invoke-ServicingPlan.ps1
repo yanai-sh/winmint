@@ -1,4 +1,4 @@
-#requires -Version 7.6
+﻿#requires -Version 7.6
 <#
 .SYNOPSIS
   Elevated ImageServicing entry: run plan stages in order (one UAC per Apply).
@@ -21,64 +21,6 @@ $stagesPath = $null
 $currentStage = 'idle'
 $currentLog = ''
 $applyStatusSeq = 0
-function Invoke-WinMintLoggedKernel {
-    param(
-        [Parameter(Mandatory)] [string] $Path,
-        [Parameter(Mandatory)] [hashtable] $Parameters,
-        [Parameter(Mandatory)] [string] $LogFile,
-        [Parameter(Mandatory)] [string] $Opcode,
-        [int] $QuietSeconds = 20
-    )
-    # Parent writes the stage log so a silent kernel still gets a line every QuietSeconds.
-    $bag = [hashtable]::Synchronized(@{ Exit = 0 })
-    $ps = [powershell]::Create()
-    $out = [System.Management.Automation.PSDataCollection[psobject]]::new()
-    $writer = [IO.StreamWriter]::new($LogFile, $false, [Text.UTF8Encoding]::new($false))
-    $writer.AutoFlush = $true
-    $null = $ps.AddScript({
-            param($KernelPath, $Bound, $Bag)
-            $ErrorActionPreference = 'Stop'
-            & $KernelPath @Bound *>&1
-            $Bag.Exit = $LASTEXITCODE
-        }).AddArgument($Path).AddArgument($Parameters).AddArgument($bag)
-    $phase = [Diagnostics.Stopwatch]::StartNew()
-    $quiet = [Diagnostics.Stopwatch]::StartNew()
-    try {
-        $handle = $ps.BeginInvoke(
-            ([System.Management.Automation.PSDataCollection[psobject]]::new()),
-            $out)
-        while (-not $handle.IsCompleted) {
-            foreach ($item in @($out.ReadAll())) {
-                $text = if ($null -eq $item) { '' } else { [string]$item }
-                if (-not (Test-WinMintDismProgressBarLine -Line $text)) {
-                    $writer.WriteLine($text)
-                    Write-Host $text
-                }
-                $quiet.Restart()
-            }
-            if ($quiet.Elapsed.TotalSeconds -ge $QuietSeconds) {
-                # Heartbeat → stage .log + console. Not apply-events.jsonl.
-                Write-WinMintHostHeartbeat -Opcode $Opcode -ElapsedSeconds ([int]$phase.Elapsed.TotalSeconds) -LogWriter $writer
-                $quiet.Restart()
-            }
-            $null = $handle.AsyncWaitHandle.WaitOne(1000)
-        }
-        foreach ($item in @($out.ReadAll())) {
-            $text = if ($null -eq $item) { '' } else { [string]$item }
-            if (-not (Test-WinMintDismProgressBarLine -Line $text)) {
-                $writer.WriteLine($text)
-                Write-Host $text
-            }
-        }
-        $null = $ps.EndInvoke($handle)
-    }
-    finally {
-        $writer.Dispose()
-        $ps.Dispose()
-        $out.Dispose()
-    }
-    $global:LASTEXITCODE = [int]$bag.Exit
-}
 
 function Write-ApplyStatus {
     param([string] $Stage, [string] $Log = '')
@@ -199,7 +141,7 @@ $scriptRoot = $PSScriptRoot
 . (Join-Path $scriptRoot 'Resolve-WinMintMount.ps1')
 . (Join-Path $scriptRoot 'Get-WinMintServicingWorkspace.ps1')
 . (Join-Path $scriptRoot 'Write-WinMintApplyEvent.ps1')
-. (Join-Path $scriptRoot '..\tools\host\Write-WinMintHostProgress.ps1')
+. (Join-Path $scriptRoot 'Write-ServicingProgress.ps1')
 $script:eventsPath = ''
 
 function ConvertTo-ParamHashtable {

@@ -28,13 +28,12 @@ internal sealed class WizardSession(ISourceMediaProbe? sourceMedia = null) : IDi
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(options);
-        Profile owned = SnapshotProfile(profile);
-        HostComposeOptions ownedOptions = SnapshotOptions(options);
+        Profile owned = profile.Snapshot();
+        HostComposeOptions ownedOptions = options.Snapshot();
         byte[] identity = BuildPlan.SerializeProfile(owned);
         if (_draftIdentity is not null
             && identity.AsSpan().SequenceEqual(_draftIdentity)
-            && _options is not null
-            && OptionsEqual(_options, ownedOptions))
+            && Equals(_options, ownedOptions))
         {
             return Revision;
         }
@@ -159,18 +158,14 @@ internal sealed class WizardSession(ISourceMediaProbe? sourceMedia = null) : IDi
                 new Failure("wizardSession.save.path", "Destination directory is required."));
         }
 
-        string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(directory);
-            File.WriteAllBytes(temporary, _approved.GetProfileUtf8());
-            File.Move(temporary, destination, overwrite: true);
+            AtomicFileWriter.WriteBytes(destination, _approved.GetProfileUtf8());
             _savedPath = destination;
             return Result.Ok<Unit, Failure>(default);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            try { File.Delete(temporary); } catch { }
             return Result.Fail<Unit, Failure>(new Failure("wizardSession.save.failed", ex.Message));
         }
     }
@@ -205,50 +200,6 @@ internal sealed class WizardSession(ISourceMediaProbe? sourceMedia = null) : IDi
         _draftIdentity = null;
         _probe = null;
     }
-
-    private static Profile SnapshotProfile(Profile profile) =>
-        profile with
-        {
-            Account = profile.Account with { },
-            Dma = profile.Dma with { Settle = profile.Dma.Settle with { } },
-            RemoveProvisionedAppx = Array.AsReadOnly(profile.RemoveProvisionedAppx.ToArray()),
-            WingetPackages = Array.AsReadOnly(profile.WingetPackages.ToArray()),
-            WingetNeedsReboot = Array.AsReadOnly(profile.WingetNeedsReboot.ToArray()),
-            ScoopPackages = Array.AsReadOnly(profile.ScoopPackages.ToArray()),
-            ScoopNeedsReboot = Array.AsReadOnly(profile.ScoopNeedsReboot.ToArray()),
-            WslDistros = Array.AsReadOnly(profile.WslDistros.ToArray()),
-            WslNeedsReboot = Array.AsReadOnly(profile.WslNeedsReboot.ToArray()),
-            RemoveCapabilities = Array.AsReadOnly(profile.RemoveCapabilities.ToArray()),
-            DisableOptionalFeatures = Array.AsReadOnly(profile.DisableOptionalFeatures.ToArray()),
-        };
-
-    private static HostComposeOptions SnapshotOptions(HostComposeOptions options) =>
-        options with
-        {
-            AuthoredSelectionLabels = options.AuthoredSelectionLabels is null
-                ? null
-                : Array.AsReadOnly(options.AuthoredSelectionLabels.ToArray()),
-        };
-
-    private static bool OptionsEqual(HostComposeOptions left, HostComposeOptions right) =>
-        string.Equals(left.SourceIsoPath, right.SourceIsoPath, StringComparison.Ordinal)
-        && left.ImageQuality == right.ImageQuality
-        && string.Equals(left.WorkDirectory, right.WorkDirectory, StringComparison.Ordinal)
-        && string.Equals(left.OutputIsoPath, right.OutputIsoPath, StringComparison.Ordinal)
-        && left.WimIndex == right.WimIndex
-        && left.PackageStrict == right.PackageStrict
-        && left.PackageAuditStrict == right.PackageAuditStrict
-        && left.IncludeSmokeStubs == right.IncludeSmokeStubs
-        && left.SmokePlumbing == right.SmokePlumbing
-        && left.IncludeWslPlatform == right.IncludeWslPlatform
-        && left.IncludeUsbMedia == right.IncludeUsbMedia
-        && string.Equals(left.ImageArchitecture, right.ImageArchitecture, StringComparison.Ordinal)
-        && left.WindowsBuild == right.WindowsBuild
-        && string.Equals(left.ProfileName, right.ProfileName, StringComparison.Ordinal)
-        && ReferenceEquals(left.PackageCatalog, right.PackageCatalog)
-        && (left.AuthoredSelectionLabels ?? []).SequenceEqual(
-            right.AuthoredSelectionLabels ?? [],
-            StringComparer.Ordinal);
 
     private static bool PathsEqual(string? left, string? right)
     {

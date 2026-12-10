@@ -3,7 +3,7 @@ using WinMint.Watch;
 
 namespace WinMint.Tests;
 
-public class ApplyWatchDisplayTests
+public sealed class ApplyWatchDisplayTests
 {
     [Fact]
     public void FormatAlive_unchanged_seq_is_stale_without_a_clock()

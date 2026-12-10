@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class ChipAxisResolveTests
+public sealed class ChipAxisResolveTests
 {
     [Fact]
     public void Yasb_taskbar_injects_yasb_package()

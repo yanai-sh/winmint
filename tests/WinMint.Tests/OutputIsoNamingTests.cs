@@ -2,7 +2,7 @@ using WinMint.Orchestrator;
 
 namespace WinMint.Tests;
 
-public class OutputIsoNamingTests
+public sealed class OutputIsoNamingTests
 {
     [Theory]
     [InlineData(@"samples\sl7.profile.json", "sl7")]
