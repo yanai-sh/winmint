@@ -16,6 +16,7 @@ CLI and Wizard collect intent through HostCompile. Run offline ImageServicing th
 | Verify Microsoft platform behavior | [Microsoft docs lookup](.agents/skills/microsoft-docs/SKILL.md) |
 | Terminology or decision rationale | [CONTEXT.md](CONTEXT.md) · [ADRs](docs/decisions/) |
 | Issues, labels, or Wayfinder | [Issue tracker](docs/agents/issue-tracker.md) |
+| Manual stock Windows x64 DMA test | [dma_x64 subagent and operator guide](docs/agents/dma-x64.md) |
 
 Use code, config, and tests for current behavior. Use ADRs for the choice and its rationale. Domain skills that look for `GLOSSARY.md` or `docs/adr/` should use `CONTEXT.md` and `docs/decisions/` here.
 
